@@ -4,8 +4,8 @@ After=network.target
 
 [Service]
 Type=simple
-User=root
-Group=root
+# Runs as root, the default. Do not add User=root: combined with the sandboxing below, systemd
+# then removes the right to switch users, so the backup cannot run pg_dump as postgres.
 WorkingDirectory=/
 EnvironmentFile=/etc/rakazo/host-control.env
 ExecStart=/usr/bin/node /usr/local/lib/rakazo/host-control.mjs

@@ -272,6 +272,9 @@ free in `/var/tmp` for the test build, and Git 2.38 or later. The API and the
 updater must share `RAKAZO_UPDATER_TOKEN`; the updater reaches the model through
 the API on `API_PORT`.
 
+If the app connects with a limited database role, give the updater service, and
+only it, a `DATABASE_MIGRATION_URL` for the role that owns every table.
+
 ## Updater sidecar
 
 Compose production deployments offer an opt-in `updater` profile on a private `control` network.

@@ -120,6 +120,32 @@ else
   bad "only ${free_gb} GB free on /var/tmp; a test build needs about 8 GB"
 fi
 
+# Updates migrate as DATABASE_MIGRATION_URL, or DATABASE_URL without one. That login must own
+# the tables, and an earlier failed migration blocks every later one.
+migration_url=$(systemctl show -p Environment --value rakazo-source-updater.service |
+  grep -oE 'DATABASE_MIGRATION_URL=[^ ]+' | cut -d= -f2- || true)
+for key in DATABASE_MIGRATION_URL DATABASE_URL; do
+  [[ -n $migration_url ]] || migration_url=$(sed -n "s/^$key=//p" /etc/rakazo/env | head -n 1)
+done
+query="select (select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace
+  where n.nspname = 'public' and c.relkind in ('r','p')
+  and not pg_has_role(c.relowner, 'USAGE')),
+  (select count(*) from _prisma_migrations where finished_at is null and rolled_back_at is null)"
+# The URL goes through a pipe so a password never appears in the process list.
+if result=$(printf '\\connect "%s"\n%s;\n' "$migration_url" "$query" |
+  as_service psql -X -q -At -v ON_ERROR_STOP=1 -d postgres 2>&1); then
+  IFS='|' read -r foreign unfinished <<<"$result"
+  if ((foreign > 0)); then
+    bad "$foreign tables belong to another database role, so updates cannot migrate them"
+  elif ((unfinished > 0)); then
+    bad "$unfinished failed migration(s) block updates (prisma migrate resolve, then pnpm db:migrate)"
+  else
+    ok "the updater can run database migrations"
+  fi
+else
+  bad "the migration login cannot read the migration history. Set DATABASE_MIGRATION_URL for rakazo-source-updater: $(tail -n 1 <<<"$result")"
+fi
+
 # Runs the database backup the way an update does, inside the host control sandbox.
 token=$(sed -n 's/^RAKAZO_HOST_CONTROL_TOKEN=//p' /etc/rakazo/host-control.env | head -n 1)
 # Give the restarted services a moment before probing them.

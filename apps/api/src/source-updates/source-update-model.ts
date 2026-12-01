@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { AgentRunRequest, AgentRuntime, AgentRuntimeEvent } from "@rakazo/adapter-kit";
+import { ModelAccountError } from "@rakazo/adapter-kit";
 import type { PrismaClient } from "@rakazo/db";
 import { recordUsage, runAsSystem, runAsTenant } from "@rakazo/db";
 import { getLogger } from "@rakazo/logging";
@@ -108,7 +109,13 @@ async function generate(
       task,
       error: error instanceof Error ? error.name : "UnknownError",
     });
-    return { ok: false, reason: "the model request failed" };
+    return {
+      ok: false,
+      reason:
+        error instanceof ModelAccountError
+          ? "your default model's provider refused the request. Check it in Settings, Models"
+          : "the model request failed",
+    };
   }
 }
 

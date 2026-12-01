@@ -1,4 +1,5 @@
 import type { AgentRunRequest, AgentRuntime } from "@rakazo/adapter-kit";
+import { ModelAccountError } from "@rakazo/adapter-kit";
 import type { PrismaClient } from "@rakazo/db";
 import { describe, expect, it, vi } from "vitest";
 import { completeSourceUpdateTask } from "./source-update-model.js";
@@ -40,6 +41,15 @@ describe("source update model", () => {
     const { deps } = setup("I hit a problem: rate limited");
     expect(await completeSourceUpdateTask(deps, "resolve", "conflict")).toMatchObject({
       ok: false,
+    });
+  });
+
+  it("says to check the default model when its provider refuses it", async () => {
+    const { deps } = setup("text");
+    deps.resolveModel.mockRejectedValue(new ModelAccountError("key rejected"));
+    expect(await completeSourceUpdateTask(deps, "resolve", "conflict")).toEqual({
+      ok: false,
+      reason: expect.stringContaining("Settings, Models"),
     });
   });
 

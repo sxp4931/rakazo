@@ -5,6 +5,7 @@ export interface HostControlOptions {
   run?: (action: [string, string[]]) => Promise<boolean | { ok: boolean; detail: string }>;
   schedule?: (work: () => void, delay: number) => unknown;
   settle?: () => Promise<unknown>;
+  services?: string[];
 }
 
 export function createHostControlServer(options: HostControlOptions): Server;

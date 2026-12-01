@@ -228,8 +228,9 @@ can check official changes and install an update from **Settings → Updates**.
    failed before the update does
    not block it. If a step fails, the model gets two attempts to repair your own
    non-test files.
-4. Backs up the source and database, moves the checkout, builds, migrates,
-   restarts and checks that the services stay running.
+4. Backs up the source and database (not bot files, which an update never
+   changes), moves the checkout, builds, migrates, restarts and checks that the
+   services stay running, including the sandbox supervisor where installed.
 
 If anything fails before step 4, nothing changes. A later failure restores the
 exact previous commit and restarts it. Database migrations are not reversed.

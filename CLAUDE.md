@@ -75,7 +75,10 @@ clone, proves it, then moves the live checkout. How it behaves is documented in
   `sudo /opt/rakazo/infra/laptop/repair-updater.sh`. Keep old updaters and old host control
   working with new API code during one update.
 
-## Branches
+## Branches and server
 
-`main` on `origin` is far behind the work branch. Check which branch the server and
-`origin` actually use before merging or deploying anything.
+- `main` on `origin` is the fork's one deployed line. Before 2026-11-30 it held an older,
+  separate line (OtterBot rename, early logging and rate limits); it is kept in the tag
+  `archive/main-before-grokbot-2026-11-30`.
+- A server may differ from the laptop appliance. Keep its own app service files, and never
+  delete backups the backup script did not create.

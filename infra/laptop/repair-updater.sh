@@ -27,13 +27,21 @@ as_service() { sudo -u "$SERVICE_USER" -H "$@"; }
 # what would change and ask before installing any of it.
 sources=(
   infra/laptop/backup-laptop.sh:/usr/local/sbin/rakazo-backup-laptop:0755
-  infra/laptop/update-rakazo.sh:/usr/local/sbin/rakazo-update:0755
-  infra/laptop/rakazo-set-origin.sh:/usr/local/sbin/rakazo-set-origin:0755
   infra/updater/src/host-control.mjs:/usr/local/lib/rakazo/host-control.mjs:0444
+  infra/systemd/rakazo-host-control.service:/etc/systemd/system/rakazo-host-control.service:0644
+  infra/systemd/rakazo-source-updater.service:/etc/systemd/system/rakazo-source-updater.service:0644
 )
-for unit in api.service worker.service web.service host-control.service \
-  source-updater.service backup-laptop.service backup-laptop.timer; do
-  sources+=("infra/systemd/rakazo-$unit:/etc/systemd/system/rakazo-$unit:0644")
+# The app's own services are often adjusted per server, so they are only added if missing.
+for name in api worker web; do
+  unit=rakazo-$name.service
+  [[ -e /etc/systemd/system/$unit ]] ||
+    sources+=("infra/systemd/$unit:/etc/systemd/system/$unit:0644")
+done
+# Laptop installs also carry these helpers.
+for helper in update-rakazo.sh:rakazo-update rakazo-set-origin.sh:rakazo-set-origin; do
+  if [[ -e /usr/local/sbin/${helper#*:} ]]; then
+    sources+=("infra/laptop/${helper%:*}:/usr/local/sbin/${helper#*:}:0755")
+  fi
 done
 
 staged=$(mktemp -d)
@@ -73,10 +81,10 @@ done
 install -d -m 0700 -o root -g root /var/backups/rakazo
 install -d -m 0700 -o "$SERVICE_USER" -g "$SERVICE_USER" /var/lib/rakazo/source-update-backups
 systemctl daemon-reload
-systemctl enable rakazo-host-control.service rakazo-source-updater.service \
-  rakazo-backup-laptop.timer >/dev/null 2>&1
+systemctl enable rakazo-host-control.service rakazo-source-updater.service >/dev/null 2>&1
 systemctl restart rakazo-host-control.service rakazo-source-updater.service \
   rakazo-api.service rakazo-worker.service rakazo-web.service
+systemctl try-restart rakazo-supervisor.service 2>/dev/null || true
 
 echo "==> checking this server"
 wanted_pnpm=$(sed -n 's/.*"packageManager": "pnpm@\([^"+]*\).*/\1/p' "$APP_DIR/package.json")
@@ -112,7 +120,7 @@ else
   bad "only ${free_gb} GB free on /var/tmp; a test build needs about 8 GB"
 fi
 
-# Runs the backup the way an update does, inside the host control sandbox.
+# Runs the database backup the way an update does, inside the host control sandbox.
 token=$(sed -n 's/^RAKAZO_HOST_CONTROL_TOKEN=//p' /etc/rakazo/host-control.env | head -n 1)
 # Give the restarted services a moment before probing them.
 sleep 10
@@ -122,7 +130,7 @@ code=$(printf 'header = "authorization: Bearer %s"\n' "$token" |
   curl -sS -o "$reply" -w '%{http_code}' --max-time 900 -X POST -K - \
     http://127.0.0.1:7094/backup || echo 000)
 if [[ $code == 204 ]]; then
-  ok "database and data backup"
+  ok "database backup"
 else
   bad "backup (HTTP $code): $(tail -n 5 "$reply" | tr '\n' ' ')"
 fi

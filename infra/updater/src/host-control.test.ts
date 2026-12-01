@@ -25,6 +25,7 @@ describe("fixed host control actions", () => {
     const commands: string[] = [];
     const handler = createHostControlHandler({
       token: "dedicated-token",
+      services: ["rakazo-api.service", "rakazo-worker.service"],
       settle: async () => commands.push("settle"),
       run: async ([, args]) => {
         commands.push(args.length === 2 ? args.join(" ") : args[0]!);

@@ -1,19 +1,28 @@
 import { execFile } from "node:child_process";
 import { timingSafeEqual } from "node:crypto";
+import { existsSync } from "node:fs";
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 
 const SERVICES = ["rakazo-api.service", "rakazo-worker.service", "rakazo-web.service"];
+/** Runs from the same checkout where Docker computers are set up, so it is restarted too. */
+const OPTIONAL_SERVICE = "rakazo-supervisor.service";
 /** Long enough for a service that crashes on startup to show it. */
 const SETTLE_MS = 10_000;
 
-const ACTIONS = new Map([
-  ["/backup", ["/usr/local/sbin/rakazo-backup-laptop", []]],
-  ["/restart", ["/usr/bin/systemctl", ["restart", ...SERVICES]]],
-  ["/reload-updater", ["/usr/bin/systemctl", ["restart", "rakazo-source-updater.service"]]],
-]);
-/** One per service: asked about several, `is-active` succeeds if any one of them is running. */
-const VERIFY_RUNNING = SERVICES.map((service) => ["/usr/bin/systemctl", ["is-active", service]]);
+function actionsFor(services) {
+  return new Map([
+    // An update changes code and the database. Bot files, which can be large, stay untouched.
+    ["/backup", ["/usr/local/sbin/rakazo-backup-laptop", ["--database-only"]]],
+    ["/restart", ["/usr/bin/systemctl", ["restart", ...services]]],
+    ["/reload-updater", ["/usr/bin/systemctl", ["restart", "rakazo-source-updater.service"]]],
+  ]);
+}
+
+function installedServices() {
+  const optional = existsSync(`/etc/systemd/system/${OPTIONAL_SERVICE}`);
+  return optional ? [...SERVICES, OPTIONAL_SERVICE] : SERVICES;
+}
 
 function authorized(header, token) {
   const supplied = header?.slice(0, 7).toLowerCase() === "bearer " ? header.slice(7) : "";
@@ -48,14 +57,16 @@ export function createHostControlHandler({
   run = runFixedCommand,
   schedule = setTimeout,
   settle = () => new Promise((resolve) => schedule(resolve, SETTLE_MS)),
+  services = installedServices(),
 }) {
   if (!token) throw new Error("RAKAZO_HOST_CONTROL_TOKEN is required");
+  const actions = actionsFor(services);
   const attempt = async (action) => {
     const result = await run(action);
     return typeof result === "boolean" ? { ok: result, detail: "" } : result;
   };
   return async (request, response) => {
-    const action = ACTIONS.get(request.url ?? "");
+    const action = actions.get(request.url ?? "");
     request.resume();
     if (request.method !== "POST" || !action) {
       response.writeHead(404).end();
@@ -80,10 +91,11 @@ export function createHostControlHandler({
       if (result.ok && request.url === "/restart") {
         // Replying before the services are back would let the health check pass on the old ones.
         await settle();
-        for (const verify of VERIFY_RUNNING) {
-          result = await attempt(verify);
+        // One at a time: asked about several, `is-active` succeeds if any one is running.
+        for (const service of services) {
+          result = await attempt(["/usr/bin/systemctl", ["is-active", service]]);
           if (!result.ok) {
-            result.detail = `${verify[1][1]} did not stay running: ${result.detail}`;
+            result.detail = `${service} did not stay running: ${result.detail}`;
             break;
           }
         }

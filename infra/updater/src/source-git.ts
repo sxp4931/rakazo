@@ -12,7 +12,14 @@ export const UPDATER_GIT_CONFIG = [
   "core.hooksPath=/dev/null",
 ];
 
-const RUNTIME_SUPPORT_ROOTS = new Set([".config", ".local", ".npm", ".pnpm", ".state"]);
+const RUNTIME_SUPPORT_ROOTS = new Set([
+  ".config",
+  ".corepack",
+  ".local",
+  ".npm",
+  ".pnpm",
+  ".state",
+]);
 const DETAIL_LINES = 4;
 const DETAIL_LIMIT = 280;
 

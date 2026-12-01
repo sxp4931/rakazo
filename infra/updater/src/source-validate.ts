@@ -9,8 +9,8 @@ import type { SourceUpdateCommandRunner } from "./source-updater.js";
 export const PNPM_TIMEOUT_MS = 20 * 60_000;
 const TEST_REPORT = ".rakazo-update-tests.json";
 const APPS = ["@rakazo/api", "@rakazo/worker", "@rakazo/web"];
-/** The updater replaces itself too, so a version that no longer compiles must not be installed. */
-const CHECKED = [...APPS, "@rakazo/updater"];
+/** Also restarted from this checkout, so a version that no longer compiles must not be installed. */
+const CHECKED = [...APPS, "@rakazo/updater", "@rakazo/sandbox-supervisor"];
 
 export function turboArgs(task: "check" | "build", filters: readonly string[] = APPS): string[] {
   return [

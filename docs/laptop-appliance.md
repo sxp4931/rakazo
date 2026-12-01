@@ -124,6 +124,10 @@ host control and the service units). After a change to `infra/laptop` or
 sudo /opt/rakazo/infra/laptop/repair-updater.sh
 ```
 
+The backup taken before an update holds the database only. The nightly timer
+also archives `data/` and keeps two such archives. Backups you name yourself are
+never removed.
+
 It installs files that run as root from a checkout the `rakazo` user can write,
 so it shows each change and asks first. Read the changes before answering.
 

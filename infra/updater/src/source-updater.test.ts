@@ -82,6 +82,7 @@ describe("official source updates", () => {
         "--filter=@rakazo/worker",
         "--filter=@rakazo/web",
         "--filter=@rakazo/updater",
+        "--filter=@rakazo/sandbox-supervisor",
       ],
       [
         "exec",
@@ -256,6 +257,8 @@ describe("official source updates", () => {
 
   it("allows preserved runtime files unless upstream changes the same path", async () => {
     const allowed = await makeFixture();
+    await mkdir(path.join(allowed.repo, ".corepack"), { recursive: true });
+    await writeFile(path.join(allowed.repo, ".corepack/pnpm"), "package manager cache\n");
     await mkdir(path.join(allowed.repo, ".state"), { recursive: true });
     await writeFile(path.join(allowed.repo, ".state/preferences.json"), "local runtime\n");
     await ignorePath(allowed.repo, ".state/");

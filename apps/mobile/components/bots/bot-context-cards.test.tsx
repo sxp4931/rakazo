@@ -180,7 +180,8 @@ describe("bot context cards", () => {
     await render("bot-a", "work");
     expect(container.textContent).toBe("");
     await render("bot-a", "memory");
-    expect(container.textContent).toBe("");
+    // With no notes, the prompt memory stays reachable.
+    expect(container.textContent).toBe("View prompt memory");
   });
 
   it("ignores results from the previous bot", async () => {

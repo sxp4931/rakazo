@@ -726,6 +726,7 @@ describe("bot settings device voice menu", () => {
     await act(async () => root.render(<BotSettingsScreen />));
     expect(container.textContent).not.toContain("Open work");
     expect(container.textContent).not.toContain("Memory");
+    await expand();
     expect(
       [...container.querySelectorAll("button")].some(
         (button) => button.textContent === "View prompt memory",

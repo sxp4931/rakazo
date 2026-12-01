@@ -87,9 +87,9 @@ vi.mock("../api/api", () => ({
   rpc,
   currentApiBase: () => "https://api.example",
   selectedSpaceId: () => "space-a",
-  selectSpace: async () => true,
   captureApiRequestContext: requestContext,
 }));
+vi.mock("../api/api-server", () => ({ selectSpace: async () => true }));
 vi.mock("../api/session", () => ({
   loadSessionToken: async () => "token",
   currentSessionGeneration: () => session.generation,
@@ -1253,7 +1253,9 @@ describe("routine detail", () => {
 
   it("opens the form only from Edit routine", async () => {
     await render(createElement(RoutineDetail));
-    const field = 'input:not([aria-label="Active"])';
+    // The switches on the read view are not part of the form.
+    const field =
+      'input:not([aria-label="Active"]):not([aria-label="Delay alerts"]):not([aria-label="Failure alerts"])';
     expect(container.querySelector(field)).toBeNull();
     expect(container.textContent).not.toContain("Delete routine");
     await act(async () => button("Edit routine").click());

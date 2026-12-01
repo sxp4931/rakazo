@@ -9,6 +9,8 @@ import { errorText } from "../../lib/api/user-error";
 import { native, useMobileTokens } from "../../lib/native/native";
 import { queryClient, rpcQuery, useSave } from "../../lib/query/query";
 import { useScreenQuery } from "../../lib/query/screen-query";
+import { MemoryEntries } from "../memory-entries";
+import { NativeActionButton } from "../native/native-action-button";
 import { NativeSymbol } from "../native/native-symbol";
 import { SettingsGroup, SettingsRow } from "../settings/settings-group";
 import { useTextEditDialog } from "./profile-edit-dialog";
@@ -20,6 +22,7 @@ export function BotContextCards({ botId, section }: { botId: string; section: "w
   const tokens = useMobileTokens();
   const [allWork, setAllWork] = useState(false);
   const [allDocs, setAllDocs] = useState(false);
+  const [viewPromptMemory, setViewPromptMemory] = useState(false);
   // Read again on return, so an edited or deleted note shows its saved state.
   const workRead = rpcQuery("scratchpad/list", { botId });
   const workQuery = useScreenQuery(workRead, {
@@ -206,7 +209,22 @@ export function BotContextCards({ botId, section }: { botId: string; section: "w
           </SettingsGroup>
         </View>
       ) : null}
+      {section === "memory" && docsQuery.data && !docs.length ? (
+        <NativeActionButton
+          label={t`View prompt memory`}
+          prominence="plain"
+          onPress={() => setViewPromptMemory(true)}
+        />
+      ) : null}
       {error ? <Text style={{ color: tokens.destructive, marginTop: 16 }}>{error}</Text> : null}
+      {viewPromptMemory ? (
+        <MemoryEntries
+          initial={null}
+          botId={botId}
+          onClose={() => setViewPromptMemory(false)}
+          onUpdate={() => undefined}
+        />
+      ) : null}
     </>
   );
 }

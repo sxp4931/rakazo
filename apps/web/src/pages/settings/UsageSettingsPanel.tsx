@@ -220,7 +220,7 @@ export function UsageSettingsPanel({ panelRef }: { panelRef?: RefObject<HTMLDivE
               {stat.value}
             </dd>
             {stat.note ? (
-              <div className="mt-1 text-[11px] text-muted-foreground">{stat.note}</div>
+              <div className="mt-1 text-caption text-muted-foreground">{stat.note}</div>
             ) : null}
           </div>
         ))}
@@ -340,7 +340,7 @@ export function UsageSettingsPanel({ panelRef }: { panelRef?: RefObject<HTMLDivE
                         {(row.allowanceCalls ?? 0) > 0 && row.allowanceUsd != null ? (
                           <>
                             <div>{allowanceUsd.format(row.allowanceUsd)}</div>
-                            <div className="text-[11px] text-muted-foreground">
+                            <div className="text-caption text-muted-foreground">
                               <Trans>Measured calls: {count.format(row.allowanceCalls ?? 0)}</Trans>
                             </div>
                           </>

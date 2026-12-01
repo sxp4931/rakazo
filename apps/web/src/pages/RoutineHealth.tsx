@@ -31,7 +31,10 @@ export function RoutineHealth({ routineId }: { routineId: string }) {
   const setAlert = (field: "delayed" | "failure", enabled: boolean) =>
     alerts.run({ field, enabled });
   return (
-    <section className="mt-6 space-y-1 text-sm text-muted-foreground" data-testid="routine-health">
+    <section
+      className="mt-6 space-y-1 text-body text-muted-foreground"
+      data-testid="routine-health"
+    >
       {nextRunAt ? (
         <p>
           <Trans>Next scheduled</Trans>: {date(nextRunAt)}

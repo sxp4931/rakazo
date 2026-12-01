@@ -479,8 +479,11 @@ export function accountRoutes(ctx: RouterContext) {
             for await (const spaceChange of followSpaceChanges(scope, signal)) {
               if (
                 special
-                  ? spaceChange === special
-                  : spaceChange !== "meetingCalendar" &&
+                  ? spaceChange === special ||
+                    // The owner's update status shares their account's own change topic.
+                    (special === "preferences" && spaceChange === "sourceUpdates")
+                  : spaceChange !== "sourceUpdates" &&
+                    spaceChange !== "meetingCalendar" &&
                     spaceChange !== "nativeCalendar" &&
                     spaceChange !== "pages" &&
                     spaceChange !== "deploymentModel" &&

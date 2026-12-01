@@ -21,7 +21,35 @@ describe("fixed host control actions", () => {
     expect(run).not.toHaveBeenCalled();
   });
 
-  it("schedules restarts after the requesting update process can return", async () => {
+  it("reports a restart only after the services stay running, with the reason if not", async () => {
+    const commands: string[] = [];
+    const handler = createHostControlHandler({
+      token: "dedicated-token",
+      settle: async () => commands.push("settle"),
+      run: async ([, args]) => {
+        commands.push(args.length === 2 ? args.join(" ") : args[0]!);
+        return args.join(" ") === "is-active rakazo-worker.service"
+          ? { ok: false, detail: "failed" }
+          : { ok: true, detail: "" };
+      },
+    });
+    const response = await request(handler, {
+      method: "POST",
+      url: "/restart",
+      authorization: "Bearer dedicated-token",
+    });
+    // Each service is asked alone: a dead worker must fail even while the others run.
+    expect(commands).toEqual([
+      "restart",
+      "settle",
+      "is-active rakazo-api.service",
+      "is-active rakazo-worker.service",
+    ]);
+    expect(response.status).toBe(503);
+    expect(response.body).toBe("rakazo-worker.service did not stay running: failed");
+  });
+
+  it("defers the updater's own restart until it has its reply", async () => {
     const scheduled: Array<() => void> = [];
     const run = vi.fn(async (service: unknown) => service === "rakazo-source-updater.service");
     const handler = createHostControlHandler({
@@ -60,5 +88,5 @@ async function request(
     resume: vi.fn(),
   };
   await handler(request as unknown as IncomingMessage, response as unknown as ServerResponse);
-  return { status, response };
+  return { status, body: response.end.mock.lastCall?.[0] };
 }

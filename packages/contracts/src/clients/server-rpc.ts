@@ -8,6 +8,7 @@ import {
   ServerUpdateStatusSchema,
   SourceUpdatePreviewSchema,
   SourceUpdateRunSchema,
+  SourceUpdateScheduleSchema,
   SourceUpdateStateSchema,
 } from "./server-updates.js";
 
@@ -50,5 +51,6 @@ export const serverRpc = {
         }),
       )
       .output(SourceUpdateRunSchema),
+    setSchedule: oc.input(SourceUpdateScheduleSchema).output(SourceUpdateStateSchema),
   },
 };

@@ -1,4 +1,5 @@
 import * as z from "zod";
+import { TimeZoneSchema } from "../account/preferences.js";
 import { Id } from "../ids.js";
 
 export const DeploymentSettingsSchema = z.object({
@@ -135,8 +136,6 @@ export const SourceUpdatePreviewSchema = z.object({
   commitCount: z.number().int().nonnegative(),
   changedFiles: z.array(z.string().max(500)).max(300),
   fileCount: z.number().int().nonnegative(),
-  summary: z.string().max(2_000).nullable(),
-  summaryAvailable: z.boolean(),
 });
 export type SourceUpdatePreview = z.infer<typeof SourceUpdatePreviewSchema>;
 
@@ -153,11 +152,57 @@ export const SourceUpdateRunSchema = z.object({
   stage: z.string().max(80),
   error: z.string().max(500).nullable(),
   recovery: z.string().max(500).nullable(),
+  trigger: z.enum(["manual", "scheduled"]).optional(),
+  /** The merged revision, set once activating it begins. */
+  mergeCommit: z
+    .string()
+    .regex(/^[0-9a-f]{40}$/i)
+    .optional(),
+  /** Files the model merged or repaired. */
+  resolvedPaths: z.array(z.string().max(500)).max(100).optional(),
 });
 export type SourceUpdateRun = z.infer<typeof SourceUpdateRunSchema>;
+
+/** A daily automatic update at a wall-clock time. */
+export const SourceUpdateScheduleSchema = z.object({
+  enabled: z.boolean(),
+  time: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/),
+  timeZone: TimeZoneSchema,
+});
+export type SourceUpdateSchedule = z.infer<typeof SourceUpdateScheduleSchema>;
+
+export const SourceUpdateScheduledResultSchema = z.object({
+  at: z.iso.datetime(),
+  outcome: z.enum(["updated", "up-to-date", "blocked", "failed"]),
+  reason: z.string().max(500).nullable(),
+});
+export type SourceUpdateScheduledResult = z.infer<typeof SourceUpdateScheduledResultSchema>;
+
+/** What the official source added in the past seven days. */
+export const SourceUpdateDigestSchema = z.object({
+  generatedAt: z.iso.datetime(),
+  headCommit: z.string().regex(/^[0-9a-f]{40}$/i),
+  summary: z.string().max(4_000).nullable(),
+  commitCount: z.number().int().nonnegative(),
+  /** How many of those commits are not installed yet. */
+  pendingCount: z.number().int().nonnegative(),
+  commits: z
+    .array(
+      SourceUpdateCommitSchema.extend({
+        date: z.string().max(40),
+        installed: z.boolean(),
+      }),
+    )
+    .max(100),
+});
+export type SourceUpdateDigest = z.infer<typeof SourceUpdateDigestSchema>;
 
 export const SourceUpdateStateSchema = z.object({
   running: z.boolean(),
   lastRun: SourceUpdateRunSchema.nullable(),
+  schedule: SourceUpdateScheduleSchema.optional(),
+  nextRunAt: z.iso.datetime().nullable().optional(),
+  lastScheduled: SourceUpdateScheduledResultSchema.nullable().optional(),
+  digest: SourceUpdateDigestSchema.nullable().optional(),
 });
 export type SourceUpdateState = z.infer<typeof SourceUpdateStateSchema>;

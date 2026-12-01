@@ -218,17 +218,58 @@ and refuses the official path until a stable `vX.Y.Z` exists.
 For an installation with `rakazo-source-updater.service` enabled, the deployment owner
 can check official changes and install an update from **Settings → Updates**.
 
+### What an update does
+
+1. Merges the official branch into the installed commit in a temporary checkout.
+2. Where both changed the same lines, the owner's connected model rewrites only
+   those blocks. The rest of each file is Git's own merge.
+3. Installs, type checks and builds the result, and runs the tests your own
+   commits changed or that sit beside code they changed. A test that already
+   failed before the update does
+   not block it. If a step fails, the model gets two attempts to repair your own
+   non-test files.
+4. Backs up the source and database, moves the checkout, builds, migrates,
+   restarts and checks that the services stay running.
+
+If anything fails before step 4, nothing changes. A later failure restores the
+exact previous commit and restarts it. Database migrations are not reversed.
+
+A person must merge conflicts in database migrations, in files that run as root
+(`infra/laptop`, `infra/systemd`, `host-control.mjs`), files deleted on one side
+and binary files. With no model connected, a person merges every conflict.
+Settings names the files. A merged test file that loses a test is rejected.
+
+The model sees the conflicted files and failing output. It gets no tools. Merged
+code runs on your server once it passes the checks above, so a passing update
+is not a review: read the merged files listed after an update if that matters to
+you.
+
+### Automatic updates
+
+Turn on **Update automatically every day** and pick a time. The time uses the
+time zone of the browser that saved it. A run missed while the server was off
+happens when it comes back. A failed update is not retried until the official
+branch, your branch or the installation changes. **New in the past 7 days**
+summarizes recent official changes and marks what is not installed.
+
+### Your own branch
+
 To connect a trusted fork, point the installation checkout's `origin` at that
 repository and set `RAKAZO_SOURCE_UPDATE_FORK_BRANCH` to its existing branch name
 in the source updater service environment. Give the service account Git read
-and push access to that branch, then restart the source updater service. The
-updater syncs a clean merge after the installation passes its health check.
+and push access to that branch, then restart the source updater service. Commits
+you push there are installed with the next update, and each successful merge is
+pushed back. Without this, merges exist only on the server.
 
-When Git finds overlapping changes, resolve them on the configured fork branch.
-The resolved commit must include both the installed commit and the official
-changes it incorporates. Check again in Settings to review and install that
-commit. If a newer official update arrived meanwhile, check again after
-installation to review the remaining changes.
+To merge something yourself, resolve it on that branch and push. Check again in
+Settings to install it.
+
+### Requirements
+
+The server needs the Node and pnpm versions named in `package.json`, about 8 GB
+free in `/var/tmp` for the test build, and Git 2.38 or later. The API and the
+updater must share `RAKAZO_UPDATER_TOKEN`; the updater reaches the model through
+the API on `API_PORT`.
 
 ## Updater sidecar
 

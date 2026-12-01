@@ -1,0 +1,16 @@
+[Unit]
+Description=Rakazo appliance first-boot bootstrap
+Wants=network-online.target
+After=network-online.target
+# Retry forever on failure (flaky Wi-Fi, slow mirrors) instead of leaving a
+# half-installed appliance; the script itself is idempotent.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/opt/rakazo-bootstrap/firstboot.sh
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target

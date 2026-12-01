@@ -252,6 +252,7 @@ describeWithDatabase("API authorization and resource isolation", () => {
       ["sourceUpdates/state"],
       ["sourceUpdates/check"],
       ["sourceUpdates/apply", { currentCommit: "0".repeat(40), targetCommit: "1".repeat(40) }],
+      ["sourceUpdates/setSchedule", { enabled: true, time: "06:00", timeZone: "UTC" }],
       ["models/list"],
       ["models/credentials"],
       ["models/connect", { provider: "test", apiKey: "not-a-real-key" }],

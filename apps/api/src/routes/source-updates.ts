@@ -13,11 +13,15 @@ export function sourceUpdatesRoutes(ctx: RouterContext) {
       }),
       check: authed.sourceUpdates.check.handler(async ({ context }) => {
         await requireSourceUpdateOwner(deps, context.actor);
-        return deps.sourceUpdates!.check(context.actor);
+        return deps.sourceUpdates!.check();
       }),
       apply: authed.sourceUpdates.apply.handler(async ({ context, input }) => {
         await requireSourceUpdateOwner(deps, context.actor);
         return deps.sourceUpdates!.apply(input);
+      }),
+      setSchedule: authed.sourceUpdates.setSchedule.handler(async ({ context, input }) => {
+        await requireSourceUpdateOwner(deps, context.actor);
+        return deps.sourceUpdates!.setSchedule(input);
       }),
     },
   };

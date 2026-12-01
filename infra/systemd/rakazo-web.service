@@ -1,0 +1,30 @@
+[Unit]
+Description=Rakazo Web UI (Vite preview on :5173, proxies /api /rpc /novnc)
+Wants=network-online.target
+After=network-online.target rakazo-api.service
+
+[Service]
+User=rakazo
+Group=rakazo
+WorkingDirectory=/opt/rakazo
+EnvironmentFile=/etc/rakazo/env
+UnsetEnvironment=RAKAZO_SOURCE_UPDATES_ENABLED RAKAZO_UPDATER_TOKEN RAKAZO_HOST_CONTROL_TOKEN
+Environment=PNPM_HOME=/opt/rakazo/.pnpm
+Environment=XDG_CACHE_HOME=/opt/rakazo/.cache
+Environment=XDG_STATE_HOME=/opt/rakazo/.state
+Environment=COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+# The web package's preview config already binds 0.0.0.0 and honors WEB_PORT
+# and RAKAZO_HOST (allowedHosts); the flags make the intent explicit.
+ExecStart=/usr/bin/pnpm --filter @rakazo/web exec vite preview --host 0.0.0.0 --port 5173 --strictPort
+Restart=always
+RestartSec=5
+MemoryHigh=512M
+MemoryMax=768M
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=read-only
+ReadWritePaths=/opt/rakazo
+
+[Install]
+WantedBy=multi-user.target

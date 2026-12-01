@@ -1,30 +1,50 @@
 import { randomBytes } from "node:crypto";
-import {
-  chown,
-  lstat,
-  mkdir,
-  mkdtemp,
-  readFile,
-  realpath,
-  rename,
-  rm,
-  writeFile,
-} from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import type { SourceUpdateRun, SourceUpdateState } from "@rakazo/contracts";
-import { SourceUpdateRunSchema } from "@rakazo/contracts";
-import { isGitCommit, OFFICIAL_REPO_URL, parseGitStatusPorcelain } from "@rakazo/core";
+import type {
+  SourceUpdateDigest,
+  SourceUpdateRun,
+  SourceUpdateSchedule,
+  SourceUpdateScheduledResult,
+  SourceUpdateState,
+} from "@rakazo/contracts";
+import {
+  SourceUpdateDigestSchema,
+  SourceUpdateRunSchema,
+  SourceUpdateScheduledResultSchema,
+  SourceUpdateScheduleSchema,
+} from "@rakazo/contracts";
+import { isGitCommit, nextCronDate, OFFICIAL_REPO_URL } from "@rakazo/core";
+import { bestEffort, getLogger } from "@rakazo/logging";
 import type { CommandResult } from "./index.js";
 import { createSourceUpdaterCommandRunner, safePnpmEnvironment } from "./source-command-runner.js";
+import { collectDigest } from "./source-digest.js";
+import { digestPrompt } from "./source-digest.prompt.js";
+import type { Git } from "./source-git.js";
+import { withDetail } from "./source-git.js";
+import type { MergeContext } from "./source-merge.js";
+import { mergeSources, repairLockfile, repairMerge } from "./source-merge.js";
+import type { SourceModel } from "./source-model-client.js";
+import {
+  inspectCheckout,
+  localChanges,
+  planUpdate,
+  previewConflicts,
+  unavailable,
+  withCandidate,
+} from "./source-plan.js";
+import { PNPM_TIMEOUT_MS, turboArgs, validateCandidate } from "./source-validate.js";
 
 export { createSourceUpdaterCommandRunner } from "./source-command-runner.js";
+export { isPreservedRuntimePath } from "./source-git.js";
 
-const RUNTIME_SUPPORT_ROOTS = new Set([".config", ".local", ".npm", ".pnpm", ".state"]);
-const COMMIT_LIMIT = 100;
 const GIT_TIMEOUT_MS = 3 * 60_000;
-const PNPM_TIMEOUT_MS = 20 * 60_000;
+const BACKUP_TIMEOUT_MS = 15 * 60_000;
 const DEFAULT_UPDATE_BRANCH = "main";
+const REPAIR_ROUNDS = 2;
+const KEPT_BUNDLES = 3;
+const DEFAULT_SCHEDULE: SourceUpdateSchedule = { enabled: false, time: "06:00", timeZone: "UTC" };
 
 export type SourceUpdateCommand =
   | "git"
@@ -63,913 +83,682 @@ export interface SourceUpdaterConfig {
   deployDir: string;
   statePath: string;
   backupDir?: string;
+  /** Where temporary candidate checkouts are built. It needs room for a full install. */
+  workDir?: string;
   officialRepoUrl?: string;
   branch?: string;
   /** Opt-in branch in the checkout's origin. Its contents are trusted deployment source. */
   forkBranch?: string;
   run?: SourceUpdateCommandRunner;
+  /** Merges conflicting changes and writes the weekly summary. */
+  model?: SourceModel;
+  onChange?: () => void;
+  now?: () => Date;
 }
 
-export function isPreservedRuntimePath(file: string): boolean {
-  return RUNTIME_SUPPORT_ROOTS.has(file.split("/")[0] ?? "");
-}
-
-function failure(
-  reason: string,
-  values: Partial<SourceUpdateCandidate> = {},
-): SourceUpdateCandidate {
-  return {
-    status: "unavailable",
-    reason,
-    currentCommit: null,
-    targetCommit: null,
-    branch: null,
-    changedPaths: [],
-    conflictingPaths: [],
-    commits: [],
-    commitCount: 0,
-    changedFiles: [],
-    fileCount: 0,
-    ...values,
-  };
-}
-
-function parseNulList(value: string): string[] {
-  return value.split("\0").filter(Boolean);
-}
-
-function overlapsPath(left: string, right: string): boolean {
-  return left === right || left.startsWith(`${right}/`) || right.startsWith(`${left}/`);
-}
-
-async function findUntrackedConflicts(
-  git: (args: string[]) => Promise<CommandResult>,
-  untracked: string[],
-  targetFiles: string[],
-): Promise<string[]> {
-  const conflicts: string[] = [];
-  for (let offset = 0; offset < targetFiles.length; offset += 100) {
-    const targets = targetFiles.slice(offset, offset + 100);
-    const ignored = await git([
-      "ls-files",
-      "--others",
-      "--ignored",
-      "--exclude-standard",
-      "-z",
-      "--",
-      ...targets.map((file) => `:(literal)${file}`),
-    ]);
-    if (!ignored.ok) return targets;
-    const untrackedPaths = [...untracked, ...parseNulList(ignored.stdout)];
-    conflicts.push(
-      ...targets.filter((target) => untrackedPaths.some((file) => overlapsPath(file, target))),
-    );
-  }
-  return [...new Set(conflicts)];
+export interface ReviewedRevision {
+  currentCommit: string;
+  targetCommit: string;
+  forkCommit?: string;
 }
 
 export function createSourceUpdater(config: SourceUpdaterConfig) {
-  const run = config.run ?? defaultSourceUpdateCommand;
+  const run = config.run ?? createSourceUpdaterCommandRunner(process.env);
+  const now = config.now ?? (() => new Date());
   const repoUrl = config.officialRepoUrl ?? OFFICIAL_REPO_URL;
   const branch = config.branch ?? DEFAULT_UPDATE_BRANCH;
   const forkRef = config.forkBranch ? `refs/heads/${config.forkBranch}` : undefined;
+  const workDir = config.workDir ?? os.tmpdir();
   let running = false;
   let lastRun: SourceUpdateRun | null = null;
+  let schedule = DEFAULT_SCHEDULE;
+  /** The next daily run is the first matching time after this. */
+  let scheduleAnchor = now().toISOString();
+  let lastScheduled: SourceUpdateScheduledResult | null = null;
+  let digest: SourceUpdateDigest | null = null;
+  let summarizing: Promise<void> | null = null;
+  let background: Promise<unknown> = Promise.resolve();
+  let writes: Promise<void> = Promise.resolve();
 
-  return {
-    state(): SourceUpdateState {
-      return { running, lastRun };
-    },
+  function nextRunAt(): Date | null {
+    if (!schedule.enabled) return null;
+    const [hour, minute] = schedule.time.split(":").map(Number);
+    return nextCronDate(`${minute} ${hour} * * *`, new Date(scheduleAnchor), schedule.timeZone);
+  }
 
-    async loadState() {
-      await readCandidateState();
-    },
+  function state(): SourceUpdateState {
+    return {
+      running,
+      lastRun,
+      schedule,
+      nextRunAt: nextRunAt()?.toISOString() ?? null,
+      lastScheduled,
+      digest,
+    };
+  }
 
-    async check(
-      pinnedCommit?: string,
-      allowRunning = false,
-      validateBuild = false,
-      retainedCandidate?: { directory?: string; mergeCommit?: string; forkUrl?: string },
-      pinnedForkCommit?: string,
-    ): Promise<SourceUpdateCandidate> {
-      if (lastRun?.stage === "interrupted" || lastRun?.stage === "recovery-failed") {
-        return failure(
-          "A previous update could not be confirmed. Review the last run and recover the source before checking again.",
-          { currentCommit: lastRun.currentCommit, targetCommit: lastRun.targetCommit },
-        );
-      }
-      if (running && !allowRunning) {
-        return failure("An update is already running.", { status: "running" });
-      }
-      if (!path.isAbsolute(config.deployDir)) return failure("The source checkout is unavailable.");
+  async function check(): Promise<SourceUpdateCandidate> {
+    if (running) return unavailable("An update is already running.", { status: "running" });
+    return preview();
+  }
 
-      const [top, head, currentBranch, trackedStatus, untrackedResult, mergeHead] =
-        await Promise.all([
-          git(["rev-parse", "--show-toplevel"]),
-          git(["rev-parse", "HEAD"]),
-          git(["rev-parse", "--abbrev-ref", "HEAD"]),
-          git(["status", "--porcelain", "--untracked-files=no"]),
-          git(["ls-files", "--others", "--exclude-standard", "-z"]),
-          git(["rev-parse", "--verify", "MERGE_HEAD"]),
-        ]);
-      const currentCommit = head.ok ? head.stdout.trim() : "";
-      const checkoutPath = await realpath(config.deployDir).catch(() => "");
-      if (!top.ok || path.resolve(top.stdout.trim()) !== path.resolve(checkoutPath)) {
-        return failure("The source checkout could not be verified.");
-      }
-      if (
-        !isGitCommit(currentCommit) ||
-        !currentBranch.ok ||
-        !trackedStatus.ok ||
-        !untrackedResult.ok
-      ) {
-        return failure("The source checkout could not be read.");
-      }
-      if (mergeHead.ok) {
-        return failure("Finish the Git operation already in progress before checking updates.", {
-          currentCommit,
-          branch: currentBranch.stdout.trim(),
-        });
-      }
-
-      const trackedChanges = parseGitStatusPorcelain(trackedStatus.stdout).changed;
-      const untracked = parseNulList(untrackedResult.stdout);
-      const localChanges = [
-        ...trackedChanges,
-        ...untracked.filter((file) => !isPreservedRuntimePath(file)),
-      ];
-      if (localChanges.length > 0) {
-        return failure("Commit or move the local source changes before checking updates.", {
-          status: "dirty",
-          currentCommit,
-          branch: currentBranch.stdout.trim(),
-          changedPaths: [...new Set(localChanges)].slice(0, 300),
-        });
-      }
-
-      const tempRoot = await mkdtemp(path.join(os.tmpdir(), "rakazo-source-update-"));
-      const owner = await lstat(config.deployDir);
-      if (!owner.isDirectory() || owner.isSymbolicLink()) {
-        await rm(tempRoot, { recursive: true, force: true });
-        return failure("The source checkout could not be verified.");
-      }
-      await chown(tempRoot, owner.uid, owner.gid);
-      const candidateDir = path.join(tempRoot, "candidate");
-      const candidateGit = (args: string[]) =>
-        run("git", args, { cwd: candidateDir, timeoutMs: GIT_TIMEOUT_MS });
-      let keepCandidate = false;
-      try {
-        const cloned = await run(
-          "git",
-          [
-            "clone",
-            "--shared",
-            "--no-hardlinks",
-            "--no-checkout",
-            "--",
-            config.deployDir,
-            candidateDir,
-          ],
-          {
-            cwd: tempRoot,
-            timeoutMs: GIT_TIMEOUT_MS,
-          },
-        );
-        if (!cloned.ok) return failure("A temporary review checkout could not be created.");
-        const fetched = await candidateGit([
-          "fetch",
-          "--no-tags",
-          "--no-recurse-submodules",
-          "--",
-          repoUrl,
-          `refs/heads/${branch}`,
-        ]);
-        if (!fetched.ok) return failure("Could not reach the official source repository.");
-        const remoteHeadResult = await candidateGit(["rev-parse", "FETCH_HEAD^{commit}"]);
-        const remoteHead = remoteHeadResult.ok ? remoteHeadResult.stdout.trim() : "";
-        if (!isGitCommit(remoteHead))
-          return failure("The official branch did not return a commit.");
-
-        let targetCommit = remoteHead;
-        if (pinnedCommit !== undefined) {
-          if (!isGitCommit(pinnedCommit)) return failure("The reviewed commit is invalid.");
-          const stillOfficial = await candidateGit([
-            "merge-base",
-            "--is-ancestor",
-            pinnedCommit,
-            remoteHead,
-          ]);
-          if (!stillOfficial.ok) {
-            return failure(
-              "The reviewed commit is no longer on the official branch. Check again.",
-              {
-                currentCommit,
-                targetCommit: remoteHead,
-                branch: currentBranch.stdout.trim(),
-              },
-            );
-          }
-          targetCommit = pinnedCommit;
+  async function preview(): Promise<SourceUpdateCandidate> {
+    const checkout = await inspectCheckout(config.deployDir, git);
+    if (!checkout.ok) return checkout.preview;
+    try {
+      return await withCandidate(candidateOptions(), async (_directory, candidateGit) => {
+        const plan = await planFor(candidateGit, checkout);
+        if (plan.officialHead) {
+          await refreshDigest(candidateGit, plan.officialHead, checkout.currentCommit);
         }
+        if (plan.preview.status !== "available") return plan.preview;
+        return previewConflicts(candidateGit, plan, config.model !== undefined);
+      });
+    } catch (error) {
+      getLogger().error("source update check failed", error);
+      return unavailable(
+        withDetail("The update check failed.", error instanceof Error ? error.message : ""),
+        { currentCommit: checkout.currentCommit, branch: checkout.branch },
+      );
+    }
+  }
 
-        const baseResult = await candidateGit(["merge-base", currentCommit, targetCommit]);
-        const base = baseResult.ok ? baseResult.stdout.trim() : "";
-        if (!isGitCommit(base)) {
-          return failure("The checkout and official source have no common commit.", {
-            currentCommit,
-            targetCommit,
-            branch: currentBranch.stdout.trim(),
-          });
-        }
-        if (base === targetCommit) {
-          if (
-            lastRun?.targetCommit === targetCommit &&
-            !lastRun.ok &&
-            (lastRun.stage === "rolled-back" || lastRun.stage === "recovery-failed")
-          ) {
-            return failure(
-              "This update was rolled back after a failed install and cannot be reapplied automatically. Review the last run and recover the source backup.",
-              {
-                currentCommit,
-                targetCommit,
-                branch: currentBranch.stdout.trim(),
-              },
-            );
-          }
-          return failure("The checkout already contains the official changes.", {
-            status: "up-to-date",
-            reason: null,
-            currentCommit,
-            targetCommit,
-            branch: currentBranch.stdout.trim(),
-          });
-        }
+  function planFor(
+    candidateGit: Git,
+    checkout: Extract<Awaited<ReturnType<typeof inspectCheckout>>, { ok: true }>,
+    pinned?: { targetCommit: string; forkCommit?: string },
+  ) {
+    return planUpdate({
+      git: candidateGit,
+      liveGit: git,
+      checkout,
+      repoUrl,
+      branch,
+      forkRef,
+      pinned,
+    });
+  }
 
-        let forkCommit: string | undefined;
-        let forkUrl: string | undefined;
-        if (forkRef) {
-          if (!(await candidateGit(["check-ref-format", forkRef])).ok) {
-            return failure("The configured update branch is invalid.");
-          }
-          forkUrl = await getForkUrl();
-          if (!forkUrl) return failure("The update branch needs a separate fork remote.");
-          const forkFetched = await candidateGit([
-            "fetch",
-            "--no-tags",
-            "--no-recurse-submodules",
-            "--",
-            forkUrl,
-            forkRef,
-          ]);
-          const forkHead = forkFetched.ok
-            ? (await candidateGit(["rev-parse", "FETCH_HEAD^{commit}"])).stdout.trim()
-            : "";
-          if (!isGitCommit(forkHead)) return failure("Could not read your update branch.");
-          const forkAlreadyInstalled = await candidateGit([
-            "merge-base",
-            "--is-ancestor",
-            forkHead,
-            currentCommit,
-          ]);
-          if (!forkAlreadyInstalled.ok) {
-            const [includesInstalled, officialInFork] = await Promise.all([
-              candidateGit(["merge-base", "--is-ancestor", currentCommit, forkHead]),
-              candidateGit(["merge-base", forkHead, remoteHead]),
-            ]);
-            const integrated = officialInFork.stdout.trim();
-            const advancesOfficial =
-              isGitCommit(integrated) &&
-              integrated !== base &&
-              (await candidateGit(["merge-base", "--is-ancestor", base, integrated])).ok;
-            if (!includesInstalled.ok || !advancesOfficial) {
-              return failure(
-                "Your update branch needs a merge that includes this installation and the official changes.",
-                { currentCommit, targetCommit, branch: currentBranch.stdout.trim() },
-              );
-            }
-            targetCommit = integrated;
-            forkCommit = forkHead;
-          }
-        }
-        if (
-          pinnedCommit !== undefined &&
-          (targetCommit !== pinnedCommit || forkCommit !== pinnedForkCommit)
-        ) {
-          return failure("Your update branch changed after review. Check again.");
-        }
-        if (
-          lastRun?.stage === "rolled-back" &&
-          lastRun.targetCommit === targetCommit &&
-          lastRun.forkCommit === forkCommit
-        ) {
-          return failure("This update was rolled back. Review the last run before trying again.");
-        }
+  function candidateOptions() {
+    return {
+      deployDir: config.deployDir,
+      workDir,
+      git: (cwd: string, args: string[]) => run("git", args, { cwd, timeoutMs: GIT_TIMEOUT_MS }),
+    };
+  }
 
-        const [fileResult, logResult, countResult, forkFiles] = await Promise.all([
-          candidateGit(["diff", "--name-only", "--no-renames", "-z", base, targetCommit]),
-          candidateGit([
-            "log",
-            "--no-decorate",
-            "--format=%H%x1f%s",
-            `--max-count=${COMMIT_LIMIT}`,
-            `${base}..${targetCommit}`,
-          ]),
-          candidateGit(["rev-list", "--count", `${base}..${targetCommit}`]),
-          forkCommit
-            ? candidateGit(["diff", "--name-only", "--no-renames", "-z", currentCommit, forkCommit])
-            : null,
-        ]);
-        if (!fileResult.ok || !logResult.ok || !countResult.ok || (forkFiles && !forkFiles.ok)) {
-          return failure("The official changes could not be summarized.", {
-            currentCommit,
-            targetCommit,
-            branch: currentBranch.stdout.trim(),
-          });
+  async function refreshDigest(candidateGit: Git, head: string, installed: string) {
+    const collected = await collectDigest(candidateGit, {
+      head,
+      installed,
+      previous: digest,
+      now: now(),
+    });
+    if (!collected) return;
+    digest = collected.digest;
+    await persist();
+    const { model } = config;
+    if (digest.summary || digest.commitCount === 0 || !model || summarizing) return;
+    // The summary takes a while, so a check does not wait for it.
+    summarizing = (async () => {
+      const reply = await model.complete(
+        "digest",
+        digestPrompt(collected.subjects, collected.digest.commitCount),
+      );
+      if (reply.ok && reply.text.trim() && digest?.headCommit === head) {
+        digest = { ...digest, summary: reply.text.trim().slice(0, 4_000) };
+        await persist();
+      }
+    })()
+      .catch((error: unknown) => getLogger().warn("weekly update summary failed", { error }))
+      .finally(() => {
+        summarizing = null;
+      });
+  }
+
+  /** Accepts a reviewed update and runs it; `done` settles when the run has finished. */
+  function begin(input: ReviewedRevision, trigger: "manual" | "scheduled") {
+    if (running) throw new Error("An update is already running.");
+    if (
+      !isGitCommit(input.currentCommit) ||
+      !isGitCommit(input.targetCommit) ||
+      (input.forkCommit !== undefined && !isGitCommit(input.forkCommit))
+    ) {
+      throw new Error("The reviewed source revision is invalid.");
+    }
+    running = true;
+    const record: SourceUpdateRun = {
+      startedAt: now().toISOString(),
+      finishedAt: null,
+      ok: false,
+      currentCommit: input.currentCommit,
+      targetCommit: input.targetCommit,
+      ...(input.forkCommit ? { forkCommit: input.forkCommit } : {}),
+      stage: "checking",
+      error: null,
+      recovery: null,
+      trigger,
+    };
+    lastRun = record;
+    const done = execute(record, input);
+    background = done.catch((error: unknown) =>
+      getLogger().error("source update run failed", error),
+    );
+    return { accepted: { ...record }, done };
+  }
+
+  async function execute(record: SourceUpdateRun, input: ReviewedRevision) {
+    const progress = { sourceBackup: false, dataBackup: false };
+    let forkUrl: string | undefined;
+    try {
+      await persist();
+      const checkout = await inspectCheckout(config.deployDir, git);
+      if (!checkout.ok) throw new Error(checkout.preview.reason ?? "The checkout is unavailable.");
+      if (checkout.currentCommit !== input.currentCommit) {
+        throw new Error("The checkout changed after review. Check again.");
+      }
+      await withCandidate(candidateOptions(), async (directory, candidateGit) => {
+        const plan = await planFor(candidateGit, checkout, input);
+        if (plan.preview.status !== "available") {
+          throw new Error(plan.preview.reason ?? "There is nothing new to install. Check again.");
         }
-        const changedFiles = parseNulList(fileResult.stdout);
-        const untrackedConflicts = await findUntrackedConflicts(
-          git,
-          untracked,
-          forkFiles ? parseNulList(forkFiles.stdout) : changedFiles,
-        );
-        const commits = logResult.stdout
-          .split("\n")
-          .filter(Boolean)
-          .map((line) => {
-            const [commit = "", ...subject] = line.split("\x1f");
-            return { commit, subject: subject.join("\x1f").slice(0, 300) };
-          })
-          .filter((entry) => isGitCommit(entry.commit));
-        const shared = {
-          currentCommit,
-          targetCommit,
-          branch: currentBranch.stdout.trim(),
-          commits,
-          commitCount: Number(countResult.stdout.trim()) || commits.length,
-          changedFiles: changedFiles.slice(0, 300),
-          fileCount: changedFiles.length,
-          ...(forkCommit ? { forkCommit } : {}),
+        forkUrl = plan.forkUrl;
+        const mergeCommit = await prepare(record, directory, candidateGit, plan.sources);
+        await backUp(record, input.currentCommit, progress);
+        await activate(record, input.currentCommit, directory, mergeCommit);
+      });
+      record.ok = true;
+      if (digest?.headCommit === record.targetCommit) {
+        digest = {
+          ...digest,
+          pendingCount: 0,
+          commits: digest.commits.map((commit) => ({ ...commit, installed: true })),
         };
-        if (untrackedConflicts.length > 0) {
-          return failure("An upstream file would overwrite a local ignored or runtime file.", {
-            status: "conflict",
-            conflictingPaths: untrackedConflicts.slice(0, 300),
-            ...shared,
-          });
-        }
-
-        const mergeTarget = forkCommit ?? targetCommit;
-        const available: SourceUpdateCandidate = {
-          status: "available",
-          reason: null,
-          changedPaths: [],
-          conflictingPaths: [],
-          ...shared,
-        };
-        if (!validateBuild) {
-          const merge = forkCommit
-            ? null
-            : await candidateGit([
-                "merge-tree",
-                "--write-tree",
-                "--name-only",
-                "-z",
-                currentCommit,
-                mergeTarget,
-              ]);
-          if (!merge || merge.ok) return available;
-          if (merge.exitCode === 1) {
-            const [, ...entries] = merge.stdout.split("\0");
-            const end = entries.indexOf("");
-            return failure(
-              "Official changes overlap your custom changes. Resolve them in your branch to continue.",
-              {
-                status: "conflict",
-                conflictingPaths: entries.slice(0, Math.max(end, 0)).slice(0, 300),
-                ...shared,
-              },
-            );
-          }
-          if (merge.exitCode !== 129) {
-            return failure("Could not verify that the official changes merge safely.", shared);
-          }
-          // Older Git versions need an isolated working tree for the merge check.
-        }
-
-        const checkout = await candidateGit(["checkout", "--detach", forkCommit ?? currentCommit]);
-        if (!checkout.ok) return failure("A temporary review checkout could not be prepared.");
-        const merged = forkCommit
-          ? null
-          : await candidateGit([
-              "-c",
-              "user.name=Rakazo",
-              "-c",
-              "user.email=updates@rakazo.local",
-              "-c",
-              "core.hooksPath=/dev/null",
-              "merge",
-              "--no-ff",
-              "--no-edit",
-              mergeTarget,
-            ]);
-        if (merged && !merged.ok) {
-          const conflicts = await candidateGit(["diff", "--name-only", "--diff-filter=U"]);
-          await candidateGit(["merge", "--abort"]);
-          return failure(
-            "Official changes overlap your custom changes. Resolve them in your branch to continue.",
-            {
-              status: "conflict",
-              conflictingPaths: conflicts.ok
-                ? conflicts.stdout.split("\n").filter(Boolean).slice(0, 300)
-                : [],
-              ...shared,
-            },
-          );
-        }
-        const mergeHead = await candidateGit(["rev-parse", "HEAD"]);
-        const mergeCommit = mergeHead.ok ? mergeHead.stdout.trim() : "";
-        if (!isGitCommit(mergeCommit)) {
-          return failure("The isolated merge commit could not be verified.", shared);
-        }
-        if (validateBuild) {
-          for (const step of [
-            ["install", ["install", "--frozen-lockfile", "--prod=false"]],
-            ["generate", ["db:generate"]],
-            [
-              "check",
-              [
-                "exec",
-                "turbo",
-                "run",
-                "check",
-                "--concurrency=1",
-                "--filter=@rakazo/api",
-                "--filter=@rakazo/worker",
-                "--filter=@rakazo/web",
-              ],
-            ],
-            [
-              "build",
-              [
-                "exec",
-                "turbo",
-                "run",
-                "build",
-                "--concurrency=1",
-                "--filter=@rakazo/api",
-                "--filter=@rakazo/worker",
-                "--filter=@rakazo/web",
-              ],
-            ],
-          ] as const) {
-            const result = await run("pnpm", [...step[1]], {
-              cwd: candidateDir,
-              timeoutMs: PNPM_TIMEOUT_MS,
-              env: safePnpmEnvironment(process.env, false),
-            });
-            if (!result.ok) {
-              return failure(
-                `The isolated candidate ${step[0]} step failed. The live checkout was not changed.`,
-                shared,
-              );
-            }
-          }
-        }
-        if (retainedCandidate) {
-          retainedCandidate.directory = candidateDir;
-          retainedCandidate.mergeCommit = mergeCommit;
-          retainedCandidate.forkUrl = forkUrl;
-          keepCandidate = true;
-        }
-        return available;
-      } finally {
-        if (!keepCandidate) await rm(tempRoot, { recursive: true, force: true });
       }
-    },
+      await syncFork(record, forkUrl);
+    } catch (error) {
+      record.ok = false;
+      record.error = (error instanceof Error ? error.message : "The source update failed.").slice(
+        0,
+        500,
+      );
+      await recoverFrom(record, progress);
+    } finally {
+      record.finishedAt = now().toISOString();
+      running = false;
+      lastRun = record;
+      if (record.trigger === "scheduled") {
+        recordScheduled(record.ok ? "updated" : "failed", record.error);
+      }
+      await persist();
+    }
 
-    async apply(input: {
-      currentCommit: string;
-      targetCommit: string;
-      forkCommit?: string;
-    }): Promise<SourceUpdateRun> {
-      if (running) throw new Error("An update is already running.");
-      if (lastRun?.stage === "interrupted" || lastRun?.stage === "recovery-failed") {
-        throw new Error(
-          "A previous update could not be confirmed. Recover the source before applying another update.",
-        );
-      }
-      if (
-        !isGitCommit(input.currentCommit) ||
-        !isGitCommit(input.targetCommit) ||
-        (input.forkCommit !== undefined && !isGitCommit(input.forkCommit))
-      ) {
-        throw new Error("The reviewed source revision is invalid.");
-      }
-      if (
-        lastRun?.stage === "rolled-back" &&
-        lastRun.targetCommit === input.targetCommit &&
-        lastRun.forkCommit === input.forkCommit
-      ) {
-        throw new Error(
-          "This reviewed update was rolled back and cannot be reapplied automatically.",
-        );
-      }
-      running = true;
-      const startedAt = new Date().toISOString();
-      const current = input.currentCommit;
-      const target = input.targetCommit;
-      const retainedCandidate: { directory?: string; mergeCommit?: string; forkUrl?: string } = {};
-      let sourceBackupCreated = false;
-      let backupCreated = false;
-      const nextRun: SourceUpdateRun = {
-        startedAt,
-        finishedAt: null,
-        ok: false,
-        currentCommit: current,
-        targetCommit: target,
-        ...(input.forkCommit ? { forkCommit: input.forkCommit } : {}),
-        stage: "checking",
-        error: null,
-        recovery: null,
-      };
-      lastRun = nextRun;
-      let mergeCommit: string | null = null;
-
-      try {
+    if (record.ok) {
+      // The completed run is on disk before the unprivileged service loads the new checkout.
+      const reloaded = await run("reload-helper", [], {
+        cwd: config.deployDir,
+        timeoutMs: 120_000,
+      });
+      if (!reloaded.ok) {
+        record.recovery ??=
+          "The update completed; the source updater will reload after its next restart.";
         await persist();
-        const reviewed = await this.check(target, true, true, retainedCandidate, input.forkCommit);
-        if (
-          reviewed.status !== "available" ||
-          reviewed.currentCommit !== current ||
-          reviewed.targetCommit !== target
-        ) {
-          throw new Error(reviewed.reason ?? "The checkout changed after review. Check again.");
-        }
-
-        nextRun.stage = "backup";
-        await persist();
-        const backupDir =
-          config.backupDir ?? path.join(config.deployDir, ".state", "source-update-backups");
-        await mkdir(backupDir, { recursive: true, mode: 0o700 });
-        const backupPath = path.join(
-          backupDir,
-          `source-${Date.now()}-${randomBytes(4).toString("hex")}.bundle`,
-        );
-        const currentHead = await git(["rev-parse", "HEAD"]);
-        if (!currentHead.ok || currentHead.stdout.trim() !== current) {
-          throw new Error("The checkout changed after review. Check again before applying.");
-        }
-        const sourceBackup = await run("git", ["bundle", "create", backupPath, "HEAD"], {
-          cwd: config.deployDir,
-          timeoutMs: GIT_TIMEOUT_MS,
-        });
-        if (!sourceBackup.ok) throw new Error("Could not create a source recovery bundle.");
-        const verifiedBundle = await run("git", ["bundle", "verify", backupPath], {
-          cwd: config.deployDir,
-          timeoutMs: GIT_TIMEOUT_MS,
-        });
-        if (!verifiedBundle.ok)
-          throw new Error("The source recovery bundle could not be verified.");
-        sourceBackupCreated = true;
-        const databaseBackup = await run("backup", [], {
-          cwd: config.deployDir,
-          timeoutMs: 15 * 60_000,
-        });
-        if (!databaseBackup.ok) throw new Error("The database and data backup did not complete.");
-        backupCreated = true;
-
-        const fetched = await git([
-          "fetch",
-          "--no-tags",
-          "--no-recurse-submodules",
-          "--",
-          repoUrl,
-          `refs/heads/${branch}`,
-        ]);
-        if (!fetched.ok) throw new Error("Could not fetch the reviewed official commit.");
-        const stillOfficial = await git(["merge-base", "--is-ancestor", target, "FETCH_HEAD"]);
-        if (!stillOfficial.ok)
-          throw new Error("The reviewed commit is no longer on the official branch.");
-        if (!retainedCandidate.directory || !isGitCommit(retainedCandidate.mergeCommit ?? "")) {
-          throw new Error("The isolated source candidate could not be retained for activation.");
-        }
-        const head = await git(["rev-parse", "HEAD"]);
-        if (!head.ok || head.stdout.trim() !== current) {
-          throw new Error("The checkout changed after review. Check again before applying.");
-        }
-        const [trackedStatus, untrackedStatus, mergeHead] = await Promise.all([
-          git(["status", "--porcelain", "--untracked-files=no"]),
-          git(["ls-files", "--others", "--exclude-standard", "-z"]),
-          git(["rev-parse", "--verify", "MERGE_HEAD"]),
-        ]);
-        const remainingChanges = [
-          ...(trackedStatus.ok
-            ? parseGitStatusPorcelain(trackedStatus.stdout).changed
-            : ["tracked status unavailable"]),
-          ...(untrackedStatus.ok
-            ? parseNulList(untrackedStatus.stdout).filter((file) => !isPreservedRuntimePath(file))
-            : ["untracked status unavailable"]),
-        ];
-        if (
-          !trackedStatus.ok ||
-          !untrackedStatus.ok ||
-          mergeHead.ok ||
-          remainingChanges.length > 0
-        ) {
-          throw new Error(
-            "The checkout changed during the candidate build. Review the local changes and check again.",
-          );
-        }
-
-        nextRun.stage = "merging";
-        await persist();
-        const importedCandidate = await git([
-          "fetch",
-          "--no-tags",
-          "--no-recurse-submodules",
-          "--",
-          retainedCandidate.directory,
-          "HEAD",
-        ]);
-        const importedHead = importedCandidate.ok ? await git(["rev-parse", "FETCH_HEAD"]) : null;
-        if (
-          !importedCandidate.ok ||
-          !importedHead?.ok ||
-          importedHead.stdout.trim() !== retainedCandidate.mergeCommit
-        ) {
-          throw new Error("The prepared source merge could not be imported safely.");
-        }
-        const activated = await git([
-          "merge",
-          "--ff-only",
-          "--no-overwrite-ignore",
-          "--no-edit",
-          retainedCandidate.mergeCommit,
-        ]);
-        if (!activated.ok) {
-          throw new Error(
-            "The checkout changed during the candidate build. Review local changes and check again.",
-          );
-        }
-        mergeCommit = retainedCandidate.mergeCommit;
-        const mergedHead = await git(["rev-parse", "HEAD"]);
-        if (!mergedHead.ok || mergedHead.stdout.trim() !== mergeCommit) {
-          throw new Error("The prepared source revision was not activated exactly.");
-        }
-        const [postMergeTracked, postMergeUntracked] = await Promise.all([
-          git(["status", "--porcelain", "--untracked-files=no"]),
-          git(["ls-files", "--others", "--exclude-standard", "-z"]),
-        ]);
-        const postMergeChanges = [
-          ...(postMergeTracked.ok
-            ? parseGitStatusPorcelain(postMergeTracked.stdout).changed
-            : ["tracked status unavailable"]),
-          ...(postMergeUntracked.ok
-            ? parseNulList(postMergeUntracked.stdout).filter(
-                (file) => !isPreservedRuntimePath(file),
-              )
-            : ["untracked status unavailable"]),
-        ];
-        if (!postMergeTracked.ok || !postMergeUntracked.ok || postMergeChanges.length > 0) {
-          throw new Error("Local files changed as the prepared source revision was activated.");
-        }
-
-        nextRun.stage = "install";
-        await persist();
-        for (const step of [
-          ["install", ["install", "--frozen-lockfile", "--prod=false"]],
-          ["generate", ["db:generate"]],
-          [
-            "build",
-            [
-              "exec",
-              "turbo",
-              "run",
-              "build",
-              "--concurrency=1",
-              "--filter=@rakazo/api",
-              "--filter=@rakazo/worker",
-              "--filter=@rakazo/web",
-            ],
-          ],
-          ["migrate", ["db:migrate"]],
-        ] as const) {
-          nextRun.stage = step[0];
-          await persist();
-          const result = await run("pnpm", [...step[1]], {
-            cwd: config.deployDir,
-            timeoutMs: PNPM_TIMEOUT_MS,
-            env: safePnpmEnvironment(process.env, step[0] === "migrate"),
-          });
-          if (!result.ok) throw new Error(`The ${step[0]} step failed.`);
-        }
-
-        nextRun.stage = "restart";
-        const restarted = await run("restart", [], {
-          cwd: config.deployDir,
-          timeoutMs: 120_000,
-        });
-        if (!restarted.ok) throw new Error("The new source built, but services did not restart.");
-        nextRun.stage = "health";
-        await persist();
-        const healthy = await run("health", [], {
-          cwd: config.deployDir,
-          timeoutMs: 160_000,
-        });
-        if (!healthy.ok) throw new Error("The API did not become ready after the restart.");
-        nextRun.ok = true;
-        nextRun.finishedAt = new Date().toISOString();
-        lastRun = nextRun;
-        await persist(false);
-        if (forkRef && !input.forkCommit) {
-          const forkUrl = retainedCandidate.forkUrl;
-          let pushed: CommandResult | undefined;
-          try {
-            pushed = forkUrl
-              ? await git([
-                  "-c",
-                  "core.hooksPath=/dev/null",
-                  "push",
-                  "--",
-                  forkUrl,
-                  `${mergeCommit}:${forkRef}`,
-                ])
-              : undefined;
-          } catch {
-            nextRun.recovery = "Could not sync your update branch.";
-          }
-          if (!pushed?.ok) {
-            nextRun.recovery = "Could not sync your update branch.";
-          }
-          await persist(false);
-        }
-      } catch (error) {
-        nextRun.ok = false;
-        nextRun.error =
-          error instanceof Error ? error.message.slice(0, 500) : "The source update failed.";
-        if (mergeCommit !== null) {
-          const liveHead = await git(["rev-parse", "HEAD"]);
-          let reverted: CommandResult | undefined;
-          if (liveHead.ok && liveHead.stdout.trim() === mergeCommit) {
-            reverted = forkRef
-              ? await git(["reset", "--keep", current])
-              : await git([
-                  "-c",
-                  "user.name=Rakazo",
-                  "-c",
-                  "user.email=updates@rakazo.local",
-                  "-c",
-                  "core.hooksPath=/dev/null",
-                  "revert",
-                  "--no-edit",
-                  "-m",
-                  "1",
-                  mergeCommit,
-                ]);
-          }
-          if (reverted?.ok) {
-            nextRun.stage = "rolled-back";
-            await persist();
-            const recoveryBuild = await run(
-              "pnpm",
-              ["install", "--frozen-lockfile", "--prod=false"],
-              {
-                cwd: config.deployDir,
-                timeoutMs: PNPM_TIMEOUT_MS,
-                env: safePnpmEnvironment(process.env, false),
-              },
-            );
-            const recoveryGenerate = recoveryBuild.ok
-              ? await run("pnpm", ["db:generate"], {
-                  cwd: config.deployDir,
-                  timeoutMs: PNPM_TIMEOUT_MS,
-                  env: safePnpmEnvironment(process.env, false),
-                })
-              : { ok: false };
-            const recoveryBuildResult = recoveryGenerate.ok
-              ? await run(
-                  "pnpm",
-                  [
-                    "exec",
-                    "turbo",
-                    "run",
-                    "build",
-                    "--concurrency=1",
-                    "--filter=@rakazo/api",
-                    "--filter=@rakazo/worker",
-                    "--filter=@rakazo/web",
-                  ],
-                  {
-                    cwd: config.deployDir,
-                    timeoutMs: PNPM_TIMEOUT_MS,
-                    env: safePnpmEnvironment(process.env, false),
-                  },
-                )
-              : { ok: false };
-            const recoveryRestart = recoveryBuildResult.ok
-              ? await run("restart", [], { cwd: config.deployDir, timeoutMs: 120_000 })
-              : { ok: false };
-            const recoveryHealthy = recoveryRestart.ok
-              ? await run("health", [], { cwd: config.deployDir, timeoutMs: 160_000 })
-              : { ok: false };
-            nextRun.recovery = recoveryHealthy.ok
-              ? forkRef
-                ? "The previous source was restored and services restarted. Applied database migrations remain in place."
-                : "The source merge was reverted and the previous services restarted. Database migrations are not reversed."
-              : "The source bundle and database backup are available for manual recovery; services may need a restart. Database migrations are not reversed.";
-          } else {
-            nextRun.stage = "recovery-failed";
-            await persist();
-            nextRun.recovery =
-              "The source bundle and database backup are available; automatic source recovery failed.";
-          }
-        } else {
-          nextRun.recovery = backupCreated
-            ? "The live source was not changed. The source bundle and database backup are available."
-            : sourceBackupCreated
-              ? "The live source was not changed. The source bundle remains available; the database backup did not complete."
-              : "The live source was not changed; no update was applied.";
-        }
-      } finally {
-        nextRun.finishedAt = new Date().toISOString();
-        running = false;
-        lastRun = nextRun;
-        try {
-          await persist();
-        } finally {
-          if (retainedCandidate.directory) {
-            await rm(path.dirname(retainedCandidate.directory), { recursive: true, force: true });
-          }
-        }
       }
+    }
+    return record;
+  }
 
-      if (nextRun.ok) {
-        // The completed run is on disk before the unprivileged service loads the new checkout.
-        const helperRestart = await run("reload-helper", [], {
-          cwd: config.deployDir,
-          timeoutMs: 120_000,
-        });
-        if (!helperRestart.ok) {
-          nextRun.recovery ??=
-            "The update completed; the source updater will reload after its next restart.";
-          lastRun = nextRun;
-          await persist(false);
-        }
+  /** Merges and proves the update in the candidate checkout. */
+  async function prepare(
+    record: SourceUpdateRun,
+    directory: string,
+    candidateGit: Git,
+    sources: Array<{ commit: string; fork: boolean }>,
+  ): Promise<string> {
+    await setStage(record, "merge");
+    const checkedOut = await candidateGit(["checkout", "--detach", record.currentCommit]);
+    if (!checkedOut.ok) {
+      throw new Error(
+        withDetail("A temporary review checkout could not be prepared.", checkedOut.output),
+      );
+    }
+    const context: MergeContext = {
+      directory,
+      git: candidateGit,
+      model: config.model,
+      officialCommit: record.targetCommit,
+      refreshLockfile: () =>
+        run("pnpm", ["install", "--lockfile-only", "--no-frozen-lockfile"], {
+          cwd: directory,
+          timeoutMs: PNPM_TIMEOUT_MS,
+          env: safePnpmEnvironment(process.env, false),
+        }),
+    };
+    const merged = await mergeSources(context, sources);
+    const resolved = new Set(merged.resolvedPaths);
+
+    await setStage(record, "test");
+    const validate = () =>
+      validateCandidate({
+        directory,
+        deployDir: config.deployDir,
+        git: candidateGit,
+        officialCommit: record.targetCommit,
+        run,
+      });
+    let failure = await validate();
+    for (let round = 0; failure && round < REPAIR_ROUNDS; round += 1) {
+      let repaired: string[] = [];
+      if (failure.step === "install") {
+        // Packages, which rewriting custom code cannot fix. A stale lockfile can be rebuilt.
+        if (!failure.output.includes("ERR_PNPM_OUTDATED_LOCKFILE")) break;
+        if (await repairLockfile(context)) repaired = ["pnpm-lock.yaml"];
+      } else {
+        repaired = await repairMerge(context, failure.output);
       }
+      if (repaired.length === 0) break;
+      for (const file of repaired) resolved.add(file);
+      failure = await validate();
+    }
+    if (failure) throw new Error(failure.message);
+    if (resolved.size > 0) record.resolvedPaths = [...resolved].slice(0, 100);
+    const head = await candidateGit(["rev-parse", "HEAD"]);
+    const mergeCommit = head.stdout.trim();
+    if (!head.ok || !isGitCommit(mergeCommit)) {
+      throw new Error("The isolated merge commit could not be verified.");
+    }
+    return mergeCommit;
+  }
 
-      return nextRun;
-    },
-  };
+  async function backUp(
+    record: SourceUpdateRun,
+    current: string,
+    progress: { sourceBackup: boolean; dataBackup: boolean },
+  ) {
+    await setStage(record, "backup");
+    const backupDir =
+      config.backupDir ?? path.join(config.deployDir, ".state", "source-update-backups");
+    await mkdir(backupDir, { recursive: true, mode: 0o700 });
+    const bundle = path.join(
+      backupDir,
+      `source-${now().getTime()}-${randomBytes(4).toString("hex")}.bundle`,
+    );
+    await assertHead(current);
+    const created = await git(["bundle", "create", bundle, "HEAD"]);
+    if (!created.ok) {
+      throw new Error(withDetail("Could not create a source recovery bundle.", created.output));
+    }
+    const verified = await git(["bundle", "verify", bundle]);
+    if (!verified.ok) {
+      throw new Error(
+        withDetail("The source recovery bundle could not be verified.", verified.output),
+      );
+    }
+    progress.sourceBackup = true;
+    await pruneBundles(backupDir);
+    const database = await run("backup", [], {
+      cwd: config.deployDir,
+      timeoutMs: BACKUP_TIMEOUT_MS,
+    });
+    if (!database.ok) {
+      throw new Error(
+        withDetail("The database and data backup did not complete.", database.output),
+      );
+    }
+    progress.dataBackup = true;
+  }
 
-  async function git(args: string[]) {
+  /** Each bundle holds the whole history, so old ones are removed before they fill the disk. */
+  async function pruneBundles(backupDir: string) {
+    const bundles = (await readdir(backupDir))
+      .filter((file) => /^source-\d+-[0-9a-f]+\.bundle$/.test(file))
+      .sort();
+    for (const file of bundles.slice(0, -KEPT_BUNDLES)) {
+      await rm(path.join(backupDir, file), { force: true });
+    }
+  }
+
+  async function assertHead(expected: string) {
+    const head = await git(["rev-parse", "HEAD"]);
+    if (!head.ok || head.stdout.trim() !== expected) {
+      throw new Error("The checkout changed after review. Check again before applying.");
+    }
+  }
+
+  async function activate(
+    record: SourceUpdateRun,
+    current: string,
+    directory: string,
+    mergeCommit: string,
+  ) {
+    await assertHead(current);
+    const changes = await localChanges(git);
+    if (
+      changes === null ||
+      changes.length > 0 ||
+      (await git(["rev-parse", "--verify", "MERGE_HEAD"])).ok
+    ) {
+      throw new Error(
+        "The checkout changed during the candidate build. Review the local changes and check again.",
+      );
+    }
+    const fetched = await git([
+      "fetch",
+      "--no-tags",
+      "--no-recurse-submodules",
+      "--",
+      directory,
+      "HEAD",
+    ]);
+    const imported = fetched.ok ? await git(["rev-parse", "FETCH_HEAD"]) : null;
+    if (!imported?.ok || imported.stdout.trim() !== mergeCommit) {
+      throw new Error(
+        withDetail("The prepared source merge could not be imported safely.", fetched.output),
+      );
+    }
+    // Saved before the checkout moves, so a crash from here on can be rolled back.
+    record.mergeCommit = mergeCommit;
+    await setStage(record, "merging");
+    const advanced = await git([
+      "merge",
+      "--ff-only",
+      "--no-overwrite-ignore",
+      "--no-edit",
+      mergeCommit,
+    ]);
+    if (!advanced.ok) {
+      throw new Error(
+        "The checkout changed during the candidate build. Review local changes and check again.",
+      );
+    }
+    await assertHead(mergeCommit);
+    const after = await localChanges(git);
+    if (after === null || after.length > 0) {
+      throw new Error("Local files changed as the prepared source revision was activated.");
+    }
+    for (const [step, args] of [
+      ["install", ["install", "--frozen-lockfile", "--prod=false"]],
+      ["generate", ["db:generate"]],
+      ["build", turboArgs("build")],
+      ["migrate", ["db:migrate"]],
+    ] as const) {
+      await setStage(record, step);
+      const result = await livePnpm([...args], step === "migrate");
+      if (!result.ok) throw new Error(withDetail(`The ${step} step failed.`, result.output));
+    }
+    await setStage(record, "restart");
+    const restarted = await run("restart", [], { cwd: config.deployDir, timeoutMs: 120_000 });
+    if (!restarted.ok) {
+      throw new Error(
+        withDetail("The new source built, but services did not restart.", restarted.output),
+      );
+    }
+    await setStage(record, "health");
+    const healthy = await run("health", [], { cwd: config.deployDir, timeoutMs: 160_000 });
+    if (!healthy.ok) {
+      throw new Error(
+        withDetail("The API did not become ready after the restart.", healthy.output),
+      );
+    }
+  }
+
+  function livePnpm(args: string[], includeDatabase = false) {
+    return run("pnpm", args, {
+      cwd: config.deployDir,
+      timeoutMs: PNPM_TIMEOUT_MS,
+      env: safePnpmEnvironment(process.env, includeDatabase),
+    });
+  }
+
+  async function syncFork(record: SourceUpdateRun, forkUrl: string | undefined) {
+    if (!forkRef || !forkUrl || !record.mergeCommit) return;
+    let pushed: CommandResult | undefined;
+    try {
+      pushed = await git([
+        "-c",
+        "core.hooksPath=/dev/null",
+        "push",
+        "--",
+        forkUrl,
+        `${record.mergeCommit}:${forkRef}`,
+      ]);
+    } catch (error) {
+      getLogger().warn("source update branch push failed", { error });
+    }
+    if (!pushed?.ok) {
+      record.recovery = withDetail("Could not sync your update branch.", pushed?.output).slice(
+        0,
+        500,
+      );
+    }
+  }
+
+  /** Puts the previous version back if the failed run had already moved the live checkout. */
+  async function recoverFrom(
+    record: SourceUpdateRun,
+    progress: { sourceBackup: boolean; dataBackup: boolean },
+  ) {
+    const unchanged = () => {
+      delete record.mergeCommit;
+      record.recovery = progress.dataBackup
+        ? "The live source was not changed. The source bundle and database backup are available."
+        : progress.sourceBackup
+          ? "The live source was not changed. The source bundle remains available; the database backup did not complete."
+          : "Nothing was changed.";
+    };
+    if (!record.mergeCommit) return unchanged();
+    const head = await git(["rev-parse", "HEAD"]);
+    if (head.ok && head.stdout.trim() === record.currentCommit) return unchanged();
+    if (!head.ok || head.stdout.trim() !== record.mergeCommit) {
+      record.stage = "recovery-failed";
+      record.recovery =
+        "The checkout moved during the update. The source bundle and database backup are available.";
+      return;
+    }
+    await restore(record);
+  }
+
+  /** Returns the exact installed revision, rebuilds it and restarts. */
+  async function restore(record: SourceUpdateRun) {
+    const head = await git(["rev-parse", "HEAD"]);
+    if (head.stdout.trim() !== record.currentCommit) {
+      const reset = await git(["reset", "--keep", record.currentCommit]);
+      if (!reset.ok) {
+        record.stage = "recovery-failed";
+        record.recovery = withDetail(
+          "The source bundle and database backup are available; automatic source recovery failed.",
+          reset.output,
+        ).slice(0, 500);
+        return;
+      }
+    }
+    // A full disk may be why the update failed. Not saving the stage must not stop the rebuild.
+    await bestEffort("save the rollback stage", setStage(record, "rolled-back"));
+    let failed: CommandResult | undefined;
+    for (const args of [
+      ["install", "--frozen-lockfile", "--prod=false"],
+      ["db:generate"],
+      turboArgs("build"),
+    ]) {
+      const result = await livePnpm(args);
+      if (!result.ok) {
+        failed = result;
+        break;
+      }
+    }
+    for (const command of ["restart", "health"] as const) {
+      if (failed) break;
+      const result = await run(command, [], { cwd: config.deployDir, timeoutMs: 160_000 });
+      if (!result.ok) failed = result;
+    }
+    record.recovery = failed
+      ? withDetail(
+          "The previous source was restored, but services may need a manual restart.",
+          failed.output,
+        ).slice(0, 500)
+      : "The previous version was restored and services restarted. Database migrations are not reversed.";
+  }
+
+  function recordScheduled(outcome: SourceUpdateScheduledResult["outcome"], reason: string | null) {
+    lastScheduled = { at: now().toISOString(), outcome, reason: reason?.slice(0, 500) ?? null };
+  }
+
+  async function runScheduled() {
+    const found = await check();
+    if (found.status === "running") return;
+    if (found.status !== "available" || !found.currentCommit || !found.targetCommit) {
+      recordScheduled(found.status === "up-to-date" ? "up-to-date" : "blocked", found.reason);
+      await persist();
+      return;
+    }
+    // A failed update is retried only once something about it has changed.
+    if (
+      lastRun &&
+      !lastRun.ok &&
+      lastRun.currentCommit === found.currentCommit &&
+      lastRun.targetCommit === found.targetCommit &&
+      lastRun.forkCommit === found.forkCommit
+    ) {
+      recordScheduled("failed", lastRun.error);
+      await persist();
+      return;
+    }
+    if (running) return;
+    await begin(
+      {
+        currentCommit: found.currentCommit,
+        targetCommit: found.targetCommit,
+        ...(found.forkCommit ? { forkCommit: found.forkCommit } : {}),
+      },
+      "scheduled",
+    ).done;
+  }
+
+  async function setStage(record: SourceUpdateRun, stage: string) {
+    record.stage = stage;
+    await persist();
+  }
+
+  function git(args: string[]) {
     return run("git", args, { cwd: config.deployDir, timeoutMs: GIT_TIMEOUT_MS });
   }
 
-  async function getForkUrl() {
-    const result = await git(["remote", "get-url", "origin"]);
-    const url = result.stdout.trim();
-    const normalize = (value: string) => {
-      const scp = /^(?:[^@/]+@)?([^:/]+):(.+)$/.exec(value);
-      const parsed = URL.parse(value.includes("://") || !scp ? value : `ssh://${scp[1]}/${scp[2]}`);
-      return (parsed ? `${parsed.hostname}${parsed.pathname}` : value)
-        .replace(/\/$/, "")
-        .replace(/\.git$/i, "")
-        .toLowerCase();
+  /** Writes run one at a time, so an older snapshot never lands after a newer one. */
+  function persist(): Promise<void> {
+    const write = async () => {
+      await mkdir(path.dirname(config.statePath), { recursive: true, mode: 0o700 });
+      const temporary = `${config.statePath}.tmp-${randomBytes(4).toString("hex")}`;
+      await writeFile(
+        temporary,
+        JSON.stringify({ running, lastRun, schedule, scheduleAnchor, lastScheduled, digest }),
+        { mode: 0o600 },
+      );
+      await rename(temporary, config.statePath);
+      config.onChange?.();
     };
-    return result.ok && url && normalize(url) !== normalize(repoUrl) ? url : undefined;
+    writes = writes.then(write, write);
+    return writes;
   }
 
-  async function persist(stateRunning = running) {
-    await mkdir(path.dirname(config.statePath), { recursive: true, mode: 0o700 });
-    const temporary = `${config.statePath}.tmp-${randomBytes(4).toString("hex")}`;
-    await writeFile(temporary, JSON.stringify({ running: stateRunning, lastRun }), { mode: 0o600 });
-    await rename(temporary, config.statePath);
-  }
-
-  async function readCandidateState() {
+  async function loadState() {
+    let saved: Record<string, unknown>;
     try {
-      const saved = JSON.parse(
-        await readFile(config.statePath, "utf8"),
-      ) as Partial<SourceUpdateState>;
-      lastRun = SourceUpdateRunSchema.nullable().parse(saved.lastRun ?? null);
-      // A process restart in the middle of a run leaves its outcome uncertain.
-      if (saved.running && lastRun) {
-        lastRun = {
-          ...lastRun,
-          finishedAt: new Date().toISOString(),
-          ok: false,
-          stage: "interrupted",
-          error: "The update service restarted before the run finished.",
-          recovery: "Check the source checkout and service health before trying again.",
-        };
-      }
-      running = false;
-      await persist();
+      saved = JSON.parse(await readFile(config.statePath, "utf8")) as Record<string, unknown>;
     } catch {
-      running = false;
-      lastRun = null;
+      return;
     }
+    lastRun = SourceUpdateRunSchema.nullable()
+      .catch(null)
+      .parse(saved.lastRun ?? null);
+    schedule = SourceUpdateScheduleSchema.catch(DEFAULT_SCHEDULE).parse(saved.schedule);
+    if (typeof saved.scheduleAnchor === "string" && Date.parse(saved.scheduleAnchor)) {
+      scheduleAnchor = saved.scheduleAnchor;
+    }
+    lastScheduled = SourceUpdateScheduledResultSchema.nullable()
+      .catch(null)
+      .parse(saved.lastScheduled ?? null);
+    digest = SourceUpdateDigestSchema.nullable()
+      .catch(null)
+      .parse(saved.digest ?? null);
+    if (!saved.running || !lastRun || lastRun.finishedAt) return persist();
+    // The service stopped in the middle of a run.
+    const interrupted: SourceUpdateRun = {
+      ...lastRun,
+      ok: false,
+      error: "The update service restarted before the run finished.",
+    };
+    lastRun = interrupted;
+    const head = await git(["rev-parse", "HEAD"]);
+    const activated =
+      interrupted.mergeCommit &&
+      [interrupted.mergeCommit, interrupted.currentCommit].includes(head.stdout.trim());
+    if (!activated) {
+      interrupted.stage = "interrupted";
+      interrupted.finishedAt = now().toISOString();
+      interrupted.recovery = "Check for updates again.";
+      return persist();
+    }
+    // Stopping while the checkout moved can leave a mix of both versions, which must not be built.
+    const changes = await localChanges(git);
+    if (head.stdout.trim() === interrupted.currentCommit && changes?.length !== 0) {
+      interrupted.stage = "recovery-failed";
+      interrupted.finishedAt = now().toISOString();
+      interrupted.recovery =
+        "The checkout was left partly updated, so services were not rebuilt. Run git status on the server.";
+      return persist();
+    }
+    // The live checkout may be half installed, so finish by restoring the previous version.
+    running = true;
+    await persist();
+    background = (async () => {
+      try {
+        await restore(interrupted);
+      } finally {
+        interrupted.finishedAt = now().toISOString();
+        running = false;
+        await persist();
+      }
+    })().catch((error: unknown) => getLogger().error("source update recovery failed", error));
   }
-}
 
-const defaultSourceUpdateCommand = createSourceUpdaterCommandRunner(process.env);
+  return {
+    state,
+    check,
+    loadState,
+    /** Accepts the update and returns at once; the run continues in this process. */
+    start(input: ReviewedRevision): SourceUpdateRun {
+      return begin(input, "manual").accepted;
+    },
+    /** Like `start`, but waits for the run to finish. */
+    async apply(input: ReviewedRevision): Promise<SourceUpdateRun> {
+      return begin(input, "manual").done;
+    },
+    async setSchedule(next: SourceUpdateSchedule): Promise<SourceUpdateState> {
+      schedule = SourceUpdateScheduleSchema.parse(next);
+      // Turning it on after today's time waits for tomorrow instead of running at once.
+      scheduleAnchor = now().toISOString();
+      await persist();
+      return state();
+    },
+    /** Runs the daily update if its time has passed, including one missed while offline. */
+    async runDueSchedule(): Promise<void> {
+      const due = nextRunAt();
+      if (running || !due || due.getTime() > now().getTime()) return;
+      scheduleAnchor = now().toISOString();
+      await persist();
+      try {
+        await runScheduled();
+      } catch (error) {
+        recordScheduled("failed", error instanceof Error ? error.message : null);
+        await persist();
+        throw error;
+      }
+    },
+    /** Settles once background work has finished. */
+    async idle(): Promise<void> {
+      await background;
+      await summarizing;
+      await writes;
+    },
+  };
+}

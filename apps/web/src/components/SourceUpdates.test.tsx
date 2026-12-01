@@ -1,16 +1,18 @@
 // @vitest-environment jsdom
 
 import type { SourceUpdatePreview, SourceUpdateRun, SourceUpdateState } from "@rakazo/contracts";
+import { flush } from "@rakazo/core/test-async";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 
-const { sourceState, sourceCheck, sourceApply } = vi.hoisted(() => ({
-  sourceState: vi.fn<() => Promise<SourceUpdateState>>(),
-  sourceCheck: vi.fn<() => Promise<SourceUpdatePreview>>(),
-  sourceApply:
-    vi.fn<(input: { currentCommit: string; targetCommit: string }) => Promise<SourceUpdateRun>>(),
+const { sourceState, sourceCheck, sourceApply, sourceSetSchedule } = vi.hoisted(() => ({
+  sourceState: vi.fn(),
+  sourceCheck: vi.fn(),
+  sourceApply: vi.fn(),
+  sourceSetSchedule: vi.fn(),
 }));
 
 vi.mock("@lingui/react/macro", () => {
@@ -33,20 +35,59 @@ vi.mock("@rakazo/ui-web", () => ({
       {children}
     </button>
   ),
-  SectionHeading: ({ children, ...props }: React.ComponentProps<"h3">) => (
-    <h3 {...props}>{children}</h3>
+  Input: (props: React.ComponentProps<"input">) => <input {...props} />,
+  SectionHeading: ({ children }: { children: ReactNode }) => <h3>{children}</h3>,
+  Switch: ({
+    checked,
+    onCheckedChange,
+    ...props
+  }: {
+    checked: boolean;
+    onCheckedChange: (checked: boolean) => void;
+  }) => (
+    <button
+      {...props}
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      onClick={() => onCheckedChange(!checked)}
+    />
   ),
 }));
 
-vi.mock("../lib/query/rpc", () => ({
-  rpc: {
-    sourceUpdates: {
-      state: sourceState,
-      check: sourceCheck,
-      apply: sourceApply,
+vi.mock("../lib/query/query", async () => {
+  const { useMutation, useQueryClient } = await import("@tanstack/react-query");
+  const rpc = {
+    sourceUpdates: { check: sourceCheck, apply: sourceApply, setSchedule: sourceSetSchedule },
+  };
+  return {
+    useSpaceQueries: () => ({
+      sourceUpdates: {
+        state: {
+          queryKey: () => ["sourceUpdates", "state"],
+          queryOptions: () => ({ queryKey: ["sourceUpdates", "state"], queryFn: sourceState }),
+        },
+      },
+    }),
+    useSave: (options: {
+      save: (input: unknown, client: typeof rpc) => Promise<unknown>;
+      stale?: string[][];
+      onSaved?: (saved: unknown) => void;
+    }) => {
+      const client = useQueryClient();
+      const mutation = useMutation({
+        mutationFn: (input: unknown) => options.save(input, rpc),
+        onSuccess: async (saved) => {
+          for (const queryKey of options.stale ?? []) {
+            await client.invalidateQueries({ queryKey });
+          }
+          options.onSaved?.(saved);
+        },
+      });
+      return { run: mutation.mutate, pending: mutation.isPending, error: mutation.error };
     },
-  },
-}));
+  };
+});
 
 import { SourceUpdates } from "./SourceUpdates";
 
@@ -58,188 +99,132 @@ const preview: SourceUpdatePreview = {
   currentCommit,
   targetCommit,
   branch: "main",
-  changedPaths: ["apps/api/src/service.ts"],
-  conflictingPaths: [],
+  changedPaths: [],
+  conflictingPaths: ["apps/api/src/service.ts"],
   commits: [{ commit: targetCommit, subject: "Add an update preview" }],
   commitCount: 1,
   changedFiles: ["apps/api/src/service.ts"],
   fileCount: 1,
-  summary: "Official changes add a safer update preview.",
-  summaryAvailable: true,
+};
+const idle: SourceUpdateState = {
+  running: false,
+  lastRun: null,
+  schedule: { enabled: false, time: "06:00", timeZone: "UTC" },
+  nextRunAt: null,
+  lastScheduled: null,
+  digest: {
+    generatedAt: "2030-01-01T00:00:00.000Z",
+    headCommit: targetCommit,
+    summary: "• Routines can run on a webhook.",
+    commitCount: 1,
+    pendingCount: 1,
+    commits: [
+      {
+        commit: targetCommit,
+        subject: "Add webhook routines",
+        date: "2030-01-01T00:00:00Z",
+        installed: false,
+      },
+    ],
+  },
 };
 
-function findButton(container: HTMLElement, label: string) {
-  const button = [...container.querySelectorAll("button")].find(
-    (candidate) => candidate.textContent === label,
-  );
-  if (!button) throw new Error(`Missing button: ${label}`);
-  return button;
+afterEach(() => {
+  vi.clearAllMocks();
+  vi.unstubAllGlobals();
+  document.body.replaceChildren();
+});
+
+async function mount() {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  await act(async () => {
+    root.render(
+      <QueryClientProvider client={client}>
+        <SourceUpdates />
+      </QueryClientProvider>,
+    );
+  });
+  const settle = () => act(() => flush());
+  await settle();
+  const click = async (name: string) => {
+    const button = [...container.querySelectorAll("button")].find(
+      (one) => one.textContent === name || one.getAttribute("aria-label") === name,
+    );
+    if (!button) throw new Error(`Missing button: ${name}`);
+    await act(async () => button.click());
+    await settle();
+  };
+  return { container, click, unmount: () => act(async () => root.unmount()) };
 }
 
-afterEach(() => {
-  vi.useRealTimers();
-  vi.clearAllMocks();
-});
-
-it("reviews the preview and refreshes status after an uncertain update start", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.useFakeTimers();
-  const idle: SourceUpdateState = { running: false, lastRun: null };
-  const running: SourceUpdateState = {
-    running: true,
-    lastRun: {
-      startedAt: "2026-11-04T12:00:00.000Z",
-      finishedAt: null,
-      ok: false,
-      currentCommit,
-      targetCommit,
-      stage: "restarting",
-      error: null,
-      recovery: null,
-    },
+it("says which files will be merged and installs the reviewed revision", async () => {
+  const run: SourceUpdateRun = {
+    startedAt: "2030-01-01T00:00:00.000Z",
+    finishedAt: null,
+    ok: false,
+    currentCommit,
+    targetCommit,
+    stage: "merge",
+    error: null,
+    recovery: null,
   };
-  sourceState
-    .mockResolvedValueOnce(idle)
-    .mockResolvedValueOnce(idle)
-    .mockResolvedValueOnce(idle)
-    .mockResolvedValue(running);
-  sourceCheck.mockResolvedValue(preview);
-  sourceApply.mockRejectedValue(new Error("API restarted before the response arrived"));
-
-  const container = document.createElement("div");
-  document.body.append(container);
-  const root = createRoot(container);
-  try {
-    await act(async () => {
-      root.render(<SourceUpdates />);
-    });
-    await act(async () => {
-      findButton(container, "Check for updates").click();
-    });
-
-    expect(container.textContent).toContain("Official changes add a safer update preview.");
-    await act(async () => {
-      container.querySelector("summary")?.click();
-    });
-    expect(container.textContent).toContain("Add an update preview");
-    expect(container.textContent).toContain("apps/api/src/service.ts");
-
-    await act(async () => {
-      findButton(container, "Install update").click();
-    });
-    expect(sourceApply).toHaveBeenCalledWith({ currentCommit, targetCommit });
-    expect(container.textContent).toContain("Update status is unconfirmed.");
-    expect(container.textContent).not.toContain("Update complete.");
-
-    await act(async () => {
-      findButton(container, "Refresh status").click();
-    });
-    expect(sourceState).toHaveBeenCalledTimes(4);
-    expect(container.textContent).toContain("Installing update…");
-    expect(container.textContent).not.toContain("Update status is unconfirmed.");
-  } finally {
-    await act(async () => root.unmount());
-    container.remove();
-    vi.unstubAllGlobals();
-  }
-});
-
-it("keeps the apply state while its request is pending without polling", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.useFakeTimers();
-  const idle: SourceUpdateState = { running: false, lastRun: null };
   sourceState.mockResolvedValue(idle);
   sourceCheck.mockResolvedValue(preview);
-  sourceApply.mockImplementation(() => new Promise<SourceUpdateRun>(() => undefined));
+  sourceApply.mockImplementation(async () => {
+    sourceState.mockResolvedValue({ ...idle, running: true, lastRun: run });
+    return run;
+  });
+  const view = await mount();
 
-  const container = document.createElement("div");
-  document.body.append(container);
-  const root = createRoot(container);
-  try {
-    await act(async () => {
-      root.render(<SourceUpdates />);
-    });
-    await act(async () => {
-      findButton(container, "Check for updates").click();
-    });
-    await act(async () => {
-      findButton(container, "Install update").click();
-    });
-    expect(container.textContent).toContain("Applying the reviewed update…");
-
-    await act(async () => {
-      await Promise.resolve();
-    });
-    expect(sourceState).toHaveBeenCalledTimes(2);
-    expect(container.textContent).toContain("Applying the reviewed update…");
-  } finally {
-    await act(async () => root.unmount());
-    container.remove();
-    vi.unstubAllGlobals();
-  }
+  await view.click("Check for updates");
+  expect(view.container.textContent).toContain("1 file overlaps your changes.");
+  await view.click("Install update");
+  expect(sourceApply).toHaveBeenCalledWith({ currentCommit, targetCommit });
+  expect(view.container.textContent).toContain("Merging with your changes…");
+  await view.unmount();
 });
 
-it("shows the update summary while conflicts keep installation blocked", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  sourceState.mockResolvedValue({ running: false, lastRun: null });
+it("blocks installation and gives the reason when the update cannot be merged", async () => {
+  sourceState.mockResolvedValue(idle);
   sourceCheck.mockResolvedValue({
     ...preview,
     status: "conflict",
-    reason: "The official changes conflict with this checkout.",
-    conflictingPaths: ["apps/api/src/service.ts"],
+    reason: "Database migrations overlap your custom changes.",
   });
+  const view = await mount();
 
-  const container = document.createElement("div");
-  document.body.append(container);
-  const root = createRoot(container);
-  try {
-    await act(async () => root.render(<SourceUpdates />));
-    await act(async () => findButton(container, "Check for updates").click());
-
-    expect(container.textContent).toContain(preview.summary);
-    expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-      "The official changes conflict with this checkout.",
-    );
-    expect(
-      [...container.querySelectorAll("button")].some(
-        (button) => button.textContent === "Install update",
-      ),
-    ).toBe(false);
-    expect(sourceApply).not.toHaveBeenCalled();
-  } finally {
-    await act(async () => root.unmount());
-    container.remove();
-    vi.unstubAllGlobals();
-  }
+  await view.click("Check for updates");
+  expect(view.container.querySelector('[role="alert"]')?.textContent).toBe(
+    "Database migrations overlap your custom changes.",
+  );
+  expect(view.container.textContent).not.toContain("Install update");
+  await view.unmount();
 });
 
-it("shows recent changes directly when the model cannot summarize", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  const idle: SourceUpdateState = { running: false, lastRun: null };
+it("shows the past week's summary and what is not installed", async () => {
   sourceState.mockResolvedValue(idle);
-  sourceCheck.mockResolvedValue({
-    ...preview,
-    summary: null,
-    summaryAvailable: false,
+  const view = await mount();
+
+  const digest = view.container.querySelector('[data-testid="source-update-digest"]')!;
+  expect(digest.textContent).toContain("• Routines can run on a webhook.");
+  expect(digest.textContent).toContain("1 change, 1 not installed yet");
+  await view.unmount();
+});
+
+it("turns on the daily update at the viewer's own time zone", async () => {
+  sourceState.mockResolvedValue(idle);
+  sourceSetSchedule.mockResolvedValue(idle);
+  const view = await mount();
+
+  await view.click("Update automatically every day");
+  expect(sourceSetSchedule).toHaveBeenCalledWith({
+    enabled: true,
+    time: "06:00",
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   });
-
-  const container = document.createElement("div");
-  document.body.append(container);
-  const root = createRoot(container);
-  try {
-    await act(async () => {
-      root.render(<SourceUpdates />);
-    });
-    await act(async () => {
-      findButton(container, "Check for updates").click();
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-
-    expect(container.querySelector("ul > li")?.textContent).toBe("Add an update preview");
-  } finally {
-    await act(async () => root.unmount());
-    container.remove();
-    vi.unstubAllGlobals();
-  }
+  await view.unmount();
 });

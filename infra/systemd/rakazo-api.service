@@ -1,0 +1,32 @@
+[Unit]
+Description=Rakazo API (Hono on :3100)
+Wants=network-online.target
+After=network-online.target postgresql.service
+
+[Service]
+User=rakazo
+Group=rakazo
+WorkingDirectory=/opt/rakazo
+EnvironmentFile=/etc/rakazo/env
+UnsetEnvironment=RAKAZO_HOST_CONTROL_TOKEN
+# Keep pnpm/corepack state inside the deployment tree so the unit can run
+# with a read-only home directory.
+Environment=PNPM_HOME=/opt/rakazo/.pnpm
+Environment=XDG_CACHE_HOME=/opt/rakazo/.cache
+Environment=XDG_STATE_HOME=/opt/rakazo/.state
+Environment=COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+ExecStart=/usr/bin/pnpm --filter @rakazo/api start
+Restart=always
+RestartSec=5
+# Caps match the Compose production limits; on a small box the worker, not
+# the API, is expected to grow.
+MemoryHigh=1200M
+MemoryMax=1500M
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=read-only
+ReadWritePaths=/opt/rakazo
+
+[Install]
+WantedBy=multi-user.target

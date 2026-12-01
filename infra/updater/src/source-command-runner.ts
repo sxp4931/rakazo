@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { request as httpRequest } from "node:http";
 import os from "node:os";
 import { pollUntil } from "@rakazo/core";
 import type { CommandResult } from "./index.js";
@@ -28,6 +29,8 @@ export function safePnpmEnvironment(
   return {
     ...Object.fromEntries(keys.flatMap((key) => (source[key] ? [[key, source[key]!]] : []))),
     HOME: os.homedir(),
+    // There is no terminal to answer a prompt, such as before replacing node_modules.
+    CI: "true",
   };
 }
 
@@ -49,31 +52,55 @@ export function createSourceUpdaterCommandRunner(
   };
 }
 
-async function hostControlRequest(
+/**
+ * Uses `node:http` because `fetch` gives up after five minutes without a response, which a
+ * large backup can exceed. The reply body carries the reason an action failed.
+ */
+function hostControlRequest(
   source: NodeJS.ProcessEnv,
   action: "backup" | "restart" | "reload-updater",
   timeoutMs: number,
 ): Promise<CommandResult> {
+  const failed = (output: string, exitCode: number | null = null): CommandResult => ({
+    ok: false,
+    exitCode,
+    stdout: "",
+    output,
+  });
   const token = source.RAKAZO_HOST_CONTROL_TOKEN;
-  if (!token)
-    return { ok: false, exitCode: null, stdout: "", output: "Host control is unavailable." };
-  try {
-    const response = await fetch(`http://127.0.0.1:7094/${action}`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${token}` },
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    return response.ok
-      ? { ok: true, exitCode: 0, stdout: "", output: "" }
-      : {
-          ok: false,
-          exitCode: response.status,
-          stdout: "",
-          output: "Host control refused the action.",
-        };
-  } catch {
-    return { ok: false, exitCode: null, stdout: "", output: "Host control could not be reached." };
-  }
+  if (!token) return Promise.resolve(failed("Host control is unavailable."));
+  return new Promise((resolve) => {
+    const unreachable = (error: Error) =>
+      resolve(failed(`Host control could not be reached: ${error.message}`));
+    const outgoing = httpRequest(
+      {
+        host: "127.0.0.1",
+        port: 7094,
+        path: `/${action}`,
+        method: "POST",
+        headers: { authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(timeoutMs),
+      },
+      (response) => {
+        let body = "";
+        response.setEncoding("utf8");
+        response.on("data", (chunk: string) => {
+          body = `${body}${chunk}`.slice(-4_000);
+        });
+        response.on("error", unreachable);
+        response.on("end", () => {
+          const status = response.statusCode ?? 0;
+          resolve(
+            status >= 200 && status < 300
+              ? { ok: true, exitCode: 0, stdout: "", output: "" }
+              : failed(body.trim() || `Host control refused the action (${status}).`, status),
+          );
+        });
+      },
+    );
+    outgoing.on("error", unreachable);
+    outgoing.end();
+  });
 }
 
 function safeGitEnvironment(source: NodeJS.ProcessEnv): Record<string, string> {

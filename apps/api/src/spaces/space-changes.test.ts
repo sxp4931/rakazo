@@ -45,6 +45,8 @@ describe("notifications.subscribe space change signals", () => {
   it.each([
     ["pages", pageChangesScope],
     ["preferences", accountPreferencesChangesScope],
+    // The update owner's status shares the account's preferences topic.
+    ["sourceUpdates", accountPreferencesChangesScope],
   ] as const)(
     "delivers opening %s signals only on the signed-in account's topic",
     async (kind, scopeForUser) => {

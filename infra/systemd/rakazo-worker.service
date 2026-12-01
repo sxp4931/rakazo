@@ -1,0 +1,28 @@
+[Unit]
+Description=Rakazo Graphile Worker (bot runs and wakeups)
+Wants=network-online.target
+After=network-online.target postgresql.service
+
+[Service]
+User=rakazo
+Group=rakazo
+WorkingDirectory=/opt/rakazo
+EnvironmentFile=/etc/rakazo/env
+UnsetEnvironment=RAKAZO_SOURCE_UPDATES_ENABLED RAKAZO_UPDATER_TOKEN RAKAZO_HOST_CONTROL_TOKEN
+Environment=PNPM_HOME=/opt/rakazo/.pnpm
+Environment=XDG_CACHE_HOME=/opt/rakazo/.cache
+Environment=XDG_STATE_HOME=/opt/rakazo/.state
+Environment=COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+ExecStart=/usr/bin/pnpm --filter @rakazo/worker start
+Restart=always
+RestartSec=5
+MemoryHigh=1500M
+MemoryMax=1800M
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=read-only
+ReadWritePaths=/opt/rakazo
+
+[Install]
+WantedBy=multi-user.target

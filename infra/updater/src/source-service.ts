@@ -1,12 +1,19 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
+import { SourceUpdateScheduleSchema } from "@rakazo/contracts";
+import { abortableDelay } from "@rakazo/core";
 import { hasValidBearerToken, resolveUpdaterToken } from "@rakazo/core/node/secrets-guard";
+import { getLogger } from "@rakazo/logging";
 import { Hono } from "hono";
+import { createSourceApiClient } from "./source-model-client.js";
 import { createSourceUpdater, createSourceUpdaterCommandRunner } from "./source-updater.js";
 
 const SOURCE_UPDATER_HOST = "127.0.0.1";
 const SOURCE_UPDATER_PORT = 7093;
+const SCHEDULE_TICK_MS = 60_000;
+/** On disk, unlike `/tmp` on distributions that keep it in memory. A full install needs room. */
+const DEFAULT_WORK_DIR = "/var/tmp";
 
 export interface SourceUpdaterServiceConfig {
   deployDir: string;
@@ -14,6 +21,7 @@ export interface SourceUpdaterServiceConfig {
   backupDir: string;
   token: string;
   forkBranch?: string;
+  apiUrl?: string;
 }
 
 export function resolveSourceUpdaterServiceConfig(
@@ -29,25 +37,51 @@ export function resolveSourceUpdaterServiceConfig(
       env.RAKAZO_SOURCE_UPDATER_STATE ?? path.join(deployDir, ".state", "source-update-state.json"),
     backupDir: env.RAKAZO_SOURCE_UPDATER_BACKUP_DIR ?? "/var/lib/rakazo/source-update-backups",
     token: resolveUpdaterToken(env),
+    apiUrl: `http://127.0.0.1:${env.API_PORT?.trim() || "3100"}`,
     ...(env.RAKAZO_SOURCE_UPDATE_FORK_BRANCH?.trim()
       ? { forkBranch: env.RAKAZO_SOURCE_UPDATE_FORK_BRANCH.trim() }
       : {}),
   };
 }
 
+function createServiceUpdater(config: SourceUpdaterServiceConfig) {
+  const api = createSourceApiClient({
+    baseUrl: config.apiUrl ?? "http://127.0.0.1:3100",
+    token: config.token,
+  });
+  return createSourceUpdater({
+    deployDir: config.deployDir,
+    statePath: config.statePath,
+    backupDir: config.backupDir,
+    forkBranch: config.forkBranch,
+    workDir: DEFAULT_WORK_DIR,
+    model: api,
+    onChange: () => void api.changed(),
+    run: createSourceUpdaterCommandRunner(process.env),
+  });
+}
+
+/** Checks once a minute, so a changed clock or a resumed machine is noticed. */
+async function followSchedule(
+  updater: ReturnType<typeof createSourceUpdater>,
+  signal: AbortSignal,
+) {
+  while (!signal.aborted) {
+    await abortableDelay(SCHEDULE_TICK_MS, signal);
+    if (signal.aborted) return;
+    try {
+      await updater.runDueSchedule();
+    } catch (error) {
+      getLogger().error("scheduled source update failed", error);
+    }
+  }
+}
+
 export function createSourceUpdaterApp(
   config: SourceUpdaterServiceConfig,
   options: { updater?: ReturnType<typeof createSourceUpdater> } = {},
 ) {
-  const updater =
-    options.updater ??
-    createSourceUpdater({
-      deployDir: config.deployDir,
-      statePath: config.statePath,
-      backupDir: config.backupDir,
-      forkBranch: config.forkBranch,
-      run: createSourceUpdaterCommandRunner(process.env),
-    });
+  const updater = options.updater ?? createServiceUpdater(config);
   const app = new Hono();
   app.get("/health", (c) => c.json({ ok: true, service: "source-updater" }));
   app.use("*", async (c, next) => {
@@ -61,25 +95,7 @@ export function createSourceUpdaterApp(
     await next();
   });
   app.get("/source/state", (c) => c.json(updater.state()));
-  app.post("/source/check", async (c) => {
-    let body: unknown;
-    try {
-      body = await c.req.json();
-    } catch {
-      return c.json({ error: "The update check request must contain valid JSON." }, 400);
-    }
-    const pinnedCommit =
-      body && typeof body === "object" && "targetCommit" in body
-        ? (body as { targetCommit?: unknown }).targetCommit
-        : undefined;
-    if (
-      pinnedCommit !== undefined &&
-      (typeof pinnedCommit !== "string" || !/^[0-9a-f]{40}$/i.test(pinnedCommit))
-    ) {
-      return c.json({ error: "The reviewed commit is invalid." }, 400);
-    }
-    return c.json(await updater.check(pinnedCommit));
-  });
+  app.post("/source/check", async (c) => c.json(await updater.check()));
   app.post("/source/apply", async (c) => {
     let body: unknown;
     try {
@@ -106,7 +122,7 @@ export function createSourceUpdaterApp(
     }
     try {
       return c.json(
-        await updater.apply({
+        updater.start({
           currentCommit,
           targetCommit,
           ...(typeof forkCommit === "string" ? { forkCommit } : {}),
@@ -118,6 +134,17 @@ export function createSourceUpdaterApp(
         409,
       );
     }
+  });
+  app.post("/source/schedule", async (c) => {
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ error: "The update schedule must contain valid JSON." }, 400);
+    }
+    const schedule = SourceUpdateScheduleSchema.safeParse(body);
+    if (!schedule.success) return c.json({ error: "The update schedule is invalid." }, 400);
+    return c.json(await updater.setSchedule(schedule.data));
   });
   return { app, updater };
 }
@@ -131,10 +158,13 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
     hostname: SOURCE_UPDATER_HOST,
     port: SOURCE_UPDATER_PORT,
   });
+  const schedule = new AbortController();
+  void followSchedule(updater, schedule.signal);
   let stopping = false;
   const shutdown = () => {
     if (stopping) return;
     stopping = true;
+    schedule.abort();
     server.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 1_000).unref();
   };

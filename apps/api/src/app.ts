@@ -158,6 +158,7 @@ import { recordSignInEnded } from "./models/model-connect-analytics.js";
 import { createRouter, routerEnv } from "./router.js";
 import { handleHttpError } from "./rpc-errors.js";
 import { createOptionalSourceUpdatesGateway } from "./source-update-client.js";
+import { mountSourceUpdates } from "./source-updates/mount-source-updates.js";
 import type { SpaceDeletionDeps } from "./spaces/space-deletion.js";
 import { afterSpaceDeparture } from "./spaces/space-departure.js";
 import { cspReportRoutes } from "./telemetry/csp-report.js";
@@ -590,11 +591,7 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
       shutdownSignal: runDrain.signal,
       now,
     });
-  const sourceUpdates = createOptionalSourceUpdatesGateway(env.sourceUpdaterToken, {
-    runtime,
-    prisma,
-    resolveModel: executor.resolveModel,
-  });
+  const sourceUpdates = createOptionalSourceUpdatesGateway(env.sourceUpdaterToken);
 
   if (inMemoryJobs) {
     await inMemoryJobs.start(jobHandlers);
@@ -808,6 +805,8 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
     }),
   );
   app.route("/", marketingEmailRoutes(prisma, env.authSecret));
+  const modelDeps = { runtime, prisma, events, resolveModel: executor.resolveModel };
+  mountSourceUpdates(app, env.sourceUpdaterToken, modelDeps);
   mountApiRequestBodyLimits(app);
   mountScreenTarget(app, prisma, env.screenProxySecret);
   mountScriptAssets(app);

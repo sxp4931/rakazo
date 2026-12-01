@@ -123,7 +123,7 @@ fi
 # Updates migrate as DATABASE_MIGRATION_URL, or DATABASE_URL without one. That login must own
 # the tables, and an earlier failed migration blocks every later one.
 migration_url=$(systemctl show -p Environment --value rakazo-source-updater.service |
-  grep -oE 'DATABASE_MIGRATION_URL=[^ ]+' | cut -d= -f2- || true)
+  grep -oE 'DATABASE_MIGRATION_URL=[^ "]+' | cut -d= -f2- || true)
 for key in DATABASE_MIGRATION_URL DATABASE_URL; do
   [[ -n $migration_url ]] || migration_url=$(sed -n "s/^$key=//p" /etc/rakazo/env | head -n 1)
 done

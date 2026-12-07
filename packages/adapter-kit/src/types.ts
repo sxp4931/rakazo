@@ -1026,10 +1026,10 @@ export interface VoiceTranscribeRequest {
   signal?: AbortSignal;
 }
 
-export interface BackgroundJobPayloads {
+interface SharedBackgroundJobPayloads {
   "run.continue": { runId: string };
-  "routine.wakeup": { routineId: string; scheduledFor: string; delayAlertFor?: string };
   "page.revise": { requestId: string };
+  "routine.wakeup": { routineId: string; scheduledFor: string };
   /** Run a failed routine run once more; the payload names the failed run. */
   "routine.retry": { runId: string };
   "computer.sleep": { computerId: string };
@@ -1187,6 +1187,10 @@ export type SecretCleanupKind =
   | "purchase_token"
   | "payment_wallet"
   | "store_write";
+
+export interface BackgroundJobPayloads extends SharedBackgroundJobPayloads {
+  "routine.wakeup": SharedBackgroundJobPayloads["routine.wakeup"] & { delayAlertFor?: string };
+}
 
 export type BackgroundJobName = keyof BackgroundJobPayloads;
 

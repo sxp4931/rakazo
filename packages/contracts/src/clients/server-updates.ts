@@ -108,11 +108,10 @@ export const ServerUpdateRequestSchema = z.object({
 });
 
 /** A commit from the official upstream branch included in a reviewed source update. */
-export const SourceUpdateCommitSchema = z.object({
+const SourceUpdateCommitSchema = z.object({
   commit: z.string().regex(/^[0-9a-f]{40}$/i),
   subject: z.string().max(300),
 });
-export type SourceUpdateCommit = z.infer<typeof SourceUpdateCommitSchema>;
 
 export const SourceUpdatePreviewSchema = z.object({
   status: z.enum(["unavailable", "dirty", "up-to-date", "available", "conflict", "running"]),

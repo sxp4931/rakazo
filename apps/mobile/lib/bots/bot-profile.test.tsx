@@ -97,7 +97,6 @@ vi.mock("../api/session", () => ({
 vi.mock("../notifications/live-notifications", () => ({ afterChatNotifyChange }));
 vi.mock("../artifacts/artifacts", () => ({
   listSpaceArtifacts,
-  matchesArtifactQuery: (item: { name: string }, query: string) => item.name.includes(query),
   removeArtifact,
 }));
 vi.mock("expo-router", () => ({
@@ -210,6 +209,7 @@ vi.mock("../native/native", () => ({
   native: color,
   useMobileTokens: () => color,
   useThemedStyles: (createStyles: () => unknown) => createStyles(),
+  useResolvedAppearance: () => "light",
 }));
 vi.mock("../appearance/appearance", () => ({ mobileTokens: () => color }));
 vi.mock("../routines/routine", async (importOriginal) => ({
@@ -245,6 +245,7 @@ vi.mock("../../components/cards/run-error-sheet", () => ({
     details ? createElement("dialog", { open: true }, details) : null,
 }));
 vi.mock("../../components/native/native-symbol", () => ({ NativeSymbol: () => null }));
+vi.mock("../../components/thread/routine-event-row", () => ({ WebhookKeyButton: () => null }));
 vi.mock("../../components/native/native-segmented-control", () => ({
   NativeSegmentedControl: ({
     options,
@@ -285,6 +286,7 @@ const routine = (id: string, name: string, partial: Partial<Routine> = {}) => ({
   githubEnabled: false,
   messageProvider: null,
   emailSenders: null,
+  eventFilters: {},
   nextRunAt: null,
   createdAt: "2026-01-01T00:00:00.000Z",
   ...partial,
@@ -432,13 +434,14 @@ describe("bot profile", () => {
     const items = menu!.menu.items;
     expect(items.map((item) => item.label)).toEqual([
       "Duplicate",
+      "Export chat",
       "Clear conversation",
       "Archive",
       "Delete…",
     ]);
     const cleared = vi.fn();
     const stop = onConversationCleared(cleared);
-    items[1]!.onPress();
+    items[2]!.onPress();
     const [, , buttons] = alert.mock.lastCall as [
       string,
       string,
@@ -449,6 +452,19 @@ describe("bot profile", () => {
     expect(rpc).toHaveBeenCalledWith("threads/clear", { botId: "bot-fixture" });
     expect(cleared).toHaveBeenCalledWith("bot-fixture");
     stop();
+
+    rpc.mockRejectedValueOnce(new Error("This chat is too long to export"));
+    await act(async () => items[1]!.onPress());
+    await flush();
+    expect(rpc).toHaveBeenCalledWith(
+      "threads/exportMarkdown",
+      { botId: "bot-fixture" },
+      expect.anything(),
+    );
+    expect(alert).toHaveBeenLastCalledWith(
+      "Could not export chat",
+      "This chat is too long to export",
+    );
   });
 
   it.each([

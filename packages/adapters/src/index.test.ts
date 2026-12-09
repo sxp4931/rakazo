@@ -1,5 +1,9 @@
 import { createCipheriv, createHash } from "node:crypto";
-import { BUILTIN_TOOL_NAMES, FLEET_TOOL_NAMES } from "@rakazo/contracts";
+import {
+  BUILTIN_TOOL_NAMES,
+  DisabledBuiltinToolsSchema,
+  FLEET_TOOL_NAMES,
+} from "@rakazo/contracts";
 import { describe, expect, it } from "vitest";
 import {
   offersAgentConnectionTools,
@@ -255,6 +259,21 @@ describe("builtin tools", () => {
     ).toBe(false);
   });
 
+  it("preserves paid-service opt-outs recorded under the old search tool", () => {
+    const disabledBuiltinTools = ["service_search"];
+    const tools = selectBuiltinToolsForRun({
+      graphicalToolsAllowed: false,
+      groupId: null,
+      trigger: "user",
+      semanticMemoryEnabled: false,
+      messagingChannelRun: false,
+      paidServicesEnabled: true,
+      disabledBuiltinTools,
+    });
+    expect(tools.map((tool) => tool.name)).not.toContain("service_call");
+    expect(DisabledBuiltinToolsSchema.parse(disabledBuiltinTools)).toEqual(["service_call"]);
+  });
+
   it("exposes the tools the executor actually applies", async () => {
     expect([...BUILTIN_TOOL_NAMES].sort()).toEqual(
       [...builtinAgentTools, ...agentConnectionTools].map((tool) => tool.name).sort(),
@@ -298,13 +317,30 @@ describe("builtin tools", () => {
         .map((tool) => tool.name)
         .filter((name) => purchaseNames.includes(name)),
     ).toEqual(purchaseNames);
-    const serviceNames = ["service_search", "service_call"];
+    const serviceNames = ["service_call"];
     const services = (extra: Partial<Parameters<typeof selectBuiltinToolsForRun>[0]>) =>
       selectBuiltinToolsForRun({ ...options, ...extra })
         .map((tool) => tool.name)
         .filter((name) => serviceNames.includes(name));
     expect(services({})).toEqual([]);
     expect(services({ paidServicesEnabled: true })).toEqual(serviceNames);
+    // Only in the owner's own chat, named after the deployment's proxy.
+    const proxyTool = (extra: Partial<Parameters<typeof selectBuiltinToolsForRun>[0]>) =>
+      selectBuiltinToolsForRun({ ...options, ...extra }).find(
+        (tool) => tool.name === "connect_credential_proxy",
+      );
+    expect(proxyTool({})).toBeUndefined();
+    expect(proxyTool({ credentialProxy: "Fake Proxy" })?.description).toContain(
+      "Connect your shell to Fake Proxy",
+    );
+    for (const elsewhere of [
+      { groupId: "group-1" },
+      { messagingChannelRun: true },
+      { trigger: "webhook" },
+      { trigger: "routine" },
+    ]) {
+      expect(proxyTool({ credentialProxy: "Fake Proxy", ...elsewhere })).toBeUndefined();
+    }
     expect(enabled).not.toContain("read_meeting_transcript");
     expect(
       selectBuiltinToolsForRun({ ...options, meetingTranscriptsAvailable: true }).map(
@@ -318,5 +354,18 @@ describe("builtin tools", () => {
         disabledBuiltinTools: ["read_meeting_transcript"],
       }).map((tool) => tool.name),
     ).not.toContain("read_meeting_transcript");
+    expect(enabled).not.toContain("read_memory_archive");
+    expect(
+      selectBuiltinToolsForRun({ ...options, memoryArchiveAvailable: true }).map(
+        (tool) => tool.name,
+      ),
+    ).toContain("read_memory_archive");
+    expect(
+      selectBuiltinToolsForRun({
+        ...options,
+        memoryArchiveAvailable: true,
+        disabledBuiltinTools: ["read_memory_archive"],
+      }).map((tool) => tool.name),
+    ).not.toContain("read_memory_archive");
   });
 });

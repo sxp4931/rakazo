@@ -1,4 +1,5 @@
 import { useLingui } from "@lingui/react/macro";
+import type { ConversationMode } from "@rakazo/contracts";
 import { isEmptyBotMemory } from "@rakazo/contracts";
 import { shownOpenWork } from "@rakazo/core";
 import { writeSaved } from "@rakazo/core/query";
@@ -16,17 +17,30 @@ import { SettingsGroup, SettingsRow } from "../settings/settings-group";
 import { useTextEditDialog } from "./profile-edit-dialog";
 
 /** A bot's open work, or its memory notes; each shows only once it has something. */
-export function BotContextCards({ botId, section }: { botId: string; section: "work" | "memory" }) {
+export function BotContextCards({
+  botId,
+  section,
+  conversationMode = "shared",
+  canEditBotMemory = true,
+}: {
+  botId: string;
+  section: "work" | "memory";
+  conversationMode?: ConversationMode;
+  canEditBotMemory?: boolean;
+}) {
   const { t } = useLingui();
-  const router = useRouter();
   const tokens = useMobileTokens();
   const [allWork, setAllWork] = useState(false);
-  const [allDocs, setAllDocs] = useState(false);
   const [viewPromptMemory, setViewPromptMemory] = useState(false);
+  const isPrivate = conversationMode === "private";
   // Read again on return, so an edited or deleted note shows its saved state.
   const workRead = rpcQuery("scratchpad/list", { botId });
   const workQuery = useScreenQuery(workRead, {
     enabled: section === "work",
+    onForeground: false,
+  });
+  const memberDocsQuery = useScreenQuery(rpcQuery("memory/list", { botId, scope: "member" }), {
+    enabled: section === "memory" && isPrivate,
     onForeground: false,
   });
   const docsQuery = useScreenQuery(rpcQuery("memory/list", { botId, scope: "bot" }), {
@@ -36,6 +50,10 @@ export function BotContextCards({ botId, section }: { botId: string; section: "w
   const work = (section === "work" && workQuery.data) || [];
   // Parked work waits behind Show more, so what is still open leads the list.
   const shownWork = shownOpenWork(work, allWork);
+  const memberDocs = useMemo(
+    () => (section === "memory" && isPrivate ? (memberDocsQuery.data ?? []) : []),
+    [section, isPrivate, memberDocsQuery.data],
+  );
   const docs = useMemo(
     () =>
       (section === "memory" ? (docsQuery.data ?? []) : []).filter((doc) => !isEmptyBotMemory(doc)),
@@ -50,7 +68,11 @@ export function BotContextCards({ botId, section }: { botId: string; section: "w
       send,
     ) => {
       if (action.kind === "create") {
-        const item = await send("scratchpad/create", { botId, title: action.title });
+        const item = await send("scratchpad/create", {
+          botId,
+          title: action.title,
+          conversationMode,
+        });
         await writeSaved(queryClient, workRead.queryKey, (items) => [item, ...(items ?? [])]);
       } else if (action.kind === "reopen") {
         const item = await send("scratchpad/update", { itemId: action.itemId, status: "open" });
@@ -71,7 +93,8 @@ export function BotContextCards({ botId, section }: { botId: string; section: "w
   const { reset } = change;
   useFocusEffect(useCallback(() => reset(), [reset]));
   const busy = change.pending;
-  const readError = section === "work" ? workQuery.error : docsQuery.error;
+  const readError =
+    section === "work" ? workQuery.error : (memberDocsQuery.error ?? docsQuery.error);
   const failure = change.error ?? readError;
   const error = failure ? errorText(failure) : null;
   const addWork = useTextEditDialog(t`Add open work`, 200);
@@ -183,32 +206,22 @@ export function BotContextCards({ botId, section }: { botId: string; section: "w
         </View>
       ) : null}
       {addWork.dialog}
-      {docs.length ? (
-        <View style={{ marginTop: section === "memory" ? 0 : 24 }}>
-          <SettingsGroup label={t`Memory`}>
-            {(allDocs ? docs : docs.slice(0, 5)).map((doc) => (
-              <SettingsRow
-                key={doc.id}
-                accessibilityRole="button"
-                title={doc.path}
-                chevron="right"
-                onPress={() =>
-                  router.push({ pathname: "/memory-note", params: { id: doc.id, botId } })
-                }
-              />
-            ))}
-            {!allDocs && docs.length > 5 ? (
-              <SettingsRow
-                key="show-more"
-                accessibilityRole="button"
-                title={t`Show more`}
-                dimmed
-                onPress={() => setAllDocs(true)}
-              />
-            ) : null}
-          </SettingsGroup>
-        </View>
-      ) : null}
+      <MemoryGroup
+        label={t`Your private memory`}
+        docs={memberDocs}
+        first={section === "memory"}
+        params={{ botId, scope: "member" }}
+      />
+      <MemoryGroup
+        label={isPrivate ? t`Bot memory` : t`Memory`}
+        docs={docs}
+        first={section === "memory" && !memberDocs.length}
+        params={{
+          botId,
+          ...(isPrivate ? { scope: "bot" } : {}),
+          ...(isPrivate && !canEditBotMemory ? { readOnly: "1" } : {}),
+        }}
+      />
       {section === "memory" && docsQuery.data && !docs.length ? (
         <NativeActionButton
           label={t`View prompt memory`}
@@ -226,5 +239,49 @@ export function BotContextCards({ botId, section }: { botId: string; section: "w
         />
       ) : null}
     </>
+  );
+}
+
+/** A list of memory notes that opens each one, with the rest behind Show more. */
+function MemoryGroup({
+  label,
+  docs,
+  first,
+  params,
+}: {
+  label: string;
+  docs: ReadonlyArray<{ id: string; path: string }>;
+  first: boolean;
+  params: Record<string, string>;
+}) {
+  const { t } = useLingui();
+  const router = useRouter();
+  const [all, setAll] = useState(false);
+  if (!docs.length) return null;
+  return (
+    <View style={{ marginTop: first ? 0 : 24 }}>
+      <SettingsGroup label={label}>
+        {(all ? docs : docs.slice(0, 5)).map((doc) => (
+          <SettingsRow
+            key={doc.id}
+            accessibilityRole="button"
+            title={doc.path}
+            chevron="right"
+            onPress={() =>
+              router.push({ pathname: "/memory-note", params: { id: doc.id, ...params } })
+            }
+          />
+        ))}
+        {!all && docs.length > 5 ? (
+          <SettingsRow
+            key="show-more"
+            accessibilityRole="button"
+            title={t`Show more`}
+            dimmed
+            onPress={() => setAll(true)}
+          />
+        ) : null}
+      </SettingsGroup>
+    </View>
   );
 }

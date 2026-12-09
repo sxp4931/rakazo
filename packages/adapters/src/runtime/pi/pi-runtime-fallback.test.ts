@@ -67,6 +67,7 @@ vi.mock("./models/pi-openai-compatible-provider.js", () => ({
   registerOpenAiCompatibleRuntime: (models: unknown) => models,
 }));
 
+import { internalAgentToolResult } from "../../approvals/approval-effect.js";
 import { sharedTokenPacer } from "../../models/endpoints/token-pacer.js";
 import { estimateModelContextTokens } from "../../models/model-context.js";
 import { IMAGE_RETURNING_COMPUTER_TOOLS } from "../../models/model-vision.js";
@@ -246,6 +247,87 @@ afterEach(() => {
 });
 
 describe("Pi runtime transient model retries", () => {
+  it("regenerates a malformed function call without replaying a completed tool", async () => {
+    const input = request();
+    const call = {
+      type: "toolCall" as const,
+      id: "saved",
+      name: "write_effect",
+      arguments: { value: "once" },
+    };
+    const failure = {
+      ...message(primary, [], "error", "Provider stopped with: MALFORMED_FUNCTION_CALL"),
+      rawStopReason: "MALFORMED_FUNCTION_CALL",
+    };
+    providerState.stream
+      .mockImplementationOnce(() => stream(primary, message(primary, [call], "toolUse")))
+      .mockImplementationOnce(() => stream(primary, failure))
+      .mockImplementation(() =>
+        stream(primary, message(primary, [{ type: "text", text: "Done." }], "stop")),
+      );
+
+    const events = await run(input);
+    expect(events.at(-1)).toEqual({ type: "done", text: "Done." });
+    expect(input.executeTool).toHaveBeenCalledTimes(1);
+    expect(providerState.stream).toHaveBeenCalledTimes(3);
+    const contexts = providerState.stream.mock.calls.map(([, context]) => context.messages);
+    expect(contexts[2]).toEqual(contexts[1]);
+    expect(contexts[2]).toContainEqual(
+      expect.objectContaining({ role: "toolResult", toolCallId: "saved" }),
+    );
+  });
+
+  it("regenerates a malformed tool call reported only by the provider's message", async () => {
+    const input = request();
+    const call = {
+      type: "toolCall" as const,
+      id: "saved",
+      name: "write_effect",
+      arguments: { value: "once" },
+    };
+    const failure = message(
+      primary,
+      [],
+      "error",
+      "Model returned invalid JSON arguments for function: shell",
+    );
+    providerState.stream
+      .mockImplementationOnce(() => stream(primary, message(primary, [call], "toolUse")))
+      .mockImplementationOnce(() => stream(primary, failure))
+      .mockImplementation(() =>
+        stream(primary, message(primary, [{ type: "text", text: "Done." }], "stop")),
+      );
+
+    const events = await run(input);
+    expect(events.at(-1)).toEqual({ type: "done", text: "Done." });
+    expect(input.executeTool).toHaveBeenCalledTimes(1);
+    expect(providerState.stream).toHaveBeenCalledTimes(3);
+  });
+
+  it("retries a malformed tool call reported only by its message once", async () => {
+    const details = "400: Model returned invalid JSON arguments for function: shell";
+    providerState.stream.mockImplementation(() =>
+      stream(primary, message(primary, [], "error", details)),
+    );
+    await expect(run(request())).rejects.toThrow(details);
+    expect(providerState.stream).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["MALFORMED_FUNCTION_CALL", "", 2],
+    ["MALFORMED_FUNCTION_CALL", "Already visible.", 1],
+    ["SAFETY", "", 1],
+  ] as const)("bounds recovery for %s with visible text %j", async (reason, text, attempts) => {
+    const details = `Provider stopped with: ${reason}`;
+    const failure = {
+      ...message(primary, text ? [{ type: "text", text }] : [], "error", details),
+      rawStopReason: reason,
+    };
+    providerState.stream.mockImplementation(() => stream(primary, failure));
+    await expect(run(request())).rejects.toThrow(details);
+    expect(providerState.stream).toHaveBeenCalledTimes(attempts);
+  });
+
   it("recovers one empty idle stream after the header retry budget expires", async () => {
     vi.useFakeTimers();
     providerState.delay.mockImplementation(async (delay) => {
@@ -1302,11 +1384,13 @@ describe("Pi runtime ordered model fallback", () => {
         readOnly: true,
       },
     ];
-    input.executeTool = vi.fn(async () => ({
-      kind: "agent_tool_result",
-      content: [{ type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" }],
-      details: { frameId: "test-frame" },
-    }));
+    input.executeTool = vi.fn(async () =>
+      internalAgentToolResult({
+        kind: "agent_tool_result",
+        content: [{ type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" }],
+        details: { frameId: "test-frame" },
+      }),
+    );
     let calls = 0;
     const counts: number[] = [];
     providerState.stream.mockImplementation(
@@ -1471,11 +1555,11 @@ describe("Pi runtime ordered model fallback", () => {
     let shots = 0;
     input.executeTool = vi.fn(async () => {
       shots += 1;
-      return {
+      return internalAgentToolResult({
         kind: "agent_tool_result" as const,
         content: [{ type: "image" as const, data: "iVBORw0KGgo=", mimeType: "image/png" as const }],
         details: { frameId: `frame-${shots}` },
-      };
+      });
     });
     let primaryCalls = 0;
     const backupImageCounts: number[] = [];
@@ -1525,14 +1609,14 @@ describe("Pi runtime ordered model fallback", () => {
     let shots = 0;
     input.executeTool = vi.fn(async () => {
       shots += 1;
-      return {
+      return internalAgentToolResult({
         kind: "agent_tool_result" as const,
         content: [
           { type: "text" as const, text: `frame ${shots}` },
           { type: "image" as const, data: "iVBORw0KGgo=", mimeType: "image/png" as const },
         ],
         details: { frameId: `frame-${shots}` },
-      };
+      });
     });
     const backupImageCounts: number[] = [];
     let backupCalls = 0;
@@ -1765,6 +1849,19 @@ describe("Pi runtime ordered model fallback", () => {
       },
     ]);
     expect(providerState.stream).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses more user images than the model's limit as a model choice the user fixes", async () => {
+    const input = request([]);
+    input.model = { ...input.model, maxImagesPerPrompt: 1 };
+    input.currentTurnImages = [
+      { name: "first.png", mimeType: "image/png", data: new Uint8Array([1]) },
+      { name: "second.png", mimeType: "image/png", data: new Uint8Array([2]) },
+    ];
+    await expect(run(input)).rejects.toMatchObject({
+      name: "ModelAccountError",
+      message: "This model's image limit is 1. Send fewer images or choose another model.",
+    });
   });
 
   it("uses a smaller backup on the context its own policy shortens to fit", async () => {

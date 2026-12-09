@@ -50,6 +50,7 @@ const mocks = vi.hoisted(() => ({
   completeOAuth: vi.fn(),
   copyCode: vi.fn(async (_code: string) => true),
   openURL: vi.fn(async (_url: string) => undefined),
+  openBrowser: vi.fn(async (_url: string) => ({ type: "opened" })),
   submitOAuthCode: vi.fn(),
   pasteBackSignIn: false,
   rpc: vi.fn(),
@@ -70,7 +71,9 @@ const mocks = vi.hoisted(() => ({
   setParams: vi.fn(),
   setOptions: vi.fn(),
   announce: vi.fn(),
-  backups: [] as { provider: string; modelId: string }[] | Promise<unknown>,
+  backups: [] as
+    | { provider: string; modelId: string; thinkingLevel?: string | null }[]
+    | Promise<unknown>,
   primary: null as { provider: string; modelId: string; thinkingLevel?: string | null } | null,
   menus: new Map<
     string,
@@ -90,15 +93,18 @@ const mocks = vi.hoisted(() => ({
 }));
 
 /** The deployment's approval model, shown when the member chose none. */
-const APPROVAL_DEFAULT = { provider: "openrouter", modelId: "vendor/model-1" };
+const APPROVAL_DEFAULT = { provider: "openrouter", modelId: "vendor/model-1a" };
 const CREDENTIAL_ID = "credential-fixture";
 const WORK_CREDENTIAL_ID = "credential-work";
+
+/** Each fixture model is its own family (`model-1a`, `model-2b`, ...), so none waits behind Show more. */
+const modelId = (n: number) => `vendor/model-${n}${String.fromCharCode(96 + n)}`;
 
 const catalog = Array.from({ length: 11 }, (_, index) => ({
   provider: "openrouter",
   providerName: "OpenRouter",
   subscriptionName: "Example subscription",
-  id: `vendor/model-${index + 1}`,
+  id: modelId(index + 1),
   label: `Model ${index + 1}`,
   billing: "",
   auth: "api-key",
@@ -115,6 +121,7 @@ vi.mock("react-native-safe-area-context", () => ({
 }));
 vi.mock("../layout/floating-header", () => ({ useFloatingHeaderInset: () => mocks.headerInset }));
 vi.mock("expo-clipboard", () => ({ setStringAsync: mocks.copyCode }));
+vi.mock("expo-web-browser", () => ({ openBrowserAsync: mocks.openBrowser }));
 vi.mock("../appearance/appearance", () => ({ mobileTokens: () => ({}) }));
 vi.mock("../messages/message-action-sheet", () => ({ presentMessageActionSheet: vi.fn() }));
 vi.mock("../notifications/live-notifications", () => ({
@@ -128,6 +135,16 @@ vi.mock("../api/session", () => ({
 // Cache updates reach the screen inside act instead of on a later timer.
 notifyManager.setScheduler((callback) => callback());
 vi.mock("../platform/app-foreground", () => ({ useAppForeground: () => true }));
+const preferenceListeners = new Set<() => unknown>();
+vi.mock("../api/roster-signals", () => ({
+  useSpaceChanges: (kind: string, listener: () => unknown, enabled: boolean) => {
+    useEffect(() => {
+      if (kind !== "preferences" || !enabled) return;
+      preferenceListeners.add(listener);
+      return () => void preferenceListeners.delete(listener);
+    }, [kind, listener, enabled]);
+  },
+}));
 vi.mock("../api/api", () => ({
   currentApiBase: () => "https://app.example.test",
   captureApiRequestContext: async (spaceId: string | null = "space-fixture") => ({
@@ -169,7 +186,7 @@ vi.mock("../api/api", () => ({
         maxTokens: mocks.savedMaxTokens,
         accountId: mocks.savedAccountId,
         gatewayId: mocks.savedGatewayId,
-        modelId: "vendor/model-1",
+        modelId: "vendor/model-1a",
         hasKey: true,
       };
     }
@@ -194,7 +211,7 @@ vi.mock("../api/api", () => ({
         id: CREDENTIAL_ID,
         provider: "openrouter",
         label: "OpenRouter",
-        modelId: "vendor/model-1",
+        modelId: "vendor/model-1a",
         hasKey: false,
         authKind: "oauth",
       };
@@ -209,6 +226,8 @@ vi.mock("../api/api", () => ({
         deploymentPrimary: main ? null : APPROVAL_DEFAULT,
       };
     }
+    if (procedure === "models/organizationConnections/available")
+      return { connections: [], selectedId: null, canManage: false };
     if (procedure === "models/forRole") return mocks.catalogEmpty ? [] : catalog;
     if (procedure === "models/setRole") {
       await result;
@@ -236,7 +255,7 @@ vi.mock("../api/api", () => ({
         userId: "user-fixture",
         spaceId: "space-fixture",
         defaultProvider: cloudflare?.provider ?? "openrouter",
-        defaultModel: "vendor/model-1",
+        defaultModel: "vendor/model-1a",
         hostCredentialProvider: mocks.serverCredentials ? "openrouter" : undefined,
       };
     if (procedure === "models/list")
@@ -295,7 +314,7 @@ vi.mock("../api/api", () => ({
                 : mocks.workers
                   ? { accountId: mocks.savedAccountId }
                   : {}),
-              modelId: "vendor/model-1",
+              modelId: "vendor/model-1a",
               isDefault: true,
               thinkingLevel: "high",
               reconnectRequired: mocks.reconnectRequired,
@@ -329,21 +348,23 @@ vi.mock("../voice/bot-voices", () => ({
 vi.mock("../voice/device-voice", () => ({ loadDeviceVoiceEnabled: async () => false }));
 vi.mock("../voice/voice", () => ({ stopVoicePlayback: () => undefined }));
 vi.mock("expo-speech", () => ({ stop: async () => undefined, speak: () => undefined }));
-vi.mock("expo-router", () => ({
-  Stack: { Screen: () => null },
-  useRouter: () => ({
-    back: mocks.back,
-    push: mocks.push,
-    replace: mocks.replace,
-    dismissTo: mocks.dismissTo,
-    setParams: mocks.setParams,
-  }),
-  useNavigation: () => ({ setOptions: mocks.setOptions }),
-  useLocalSearchParams: () => mocks.params,
-  useIsFocused: () => mocks.focused,
-  useFocusEffect: (effect: () => (() => void) | undefined) =>
-    useEffect(() => (mocks.focused ? effect() : undefined), [effect, mocks.focused]),
-}));
+vi.mock("expo-router", () => {
+  const navigation = { setOptions: mocks.setOptions, setParams: mocks.setParams };
+  return {
+    Stack: { Screen: () => null },
+    useRouter: () => ({
+      back: mocks.back,
+      push: mocks.push,
+      replace: mocks.replace,
+      dismissTo: mocks.dismissTo,
+    }),
+    useNavigation: () => navigation,
+    useLocalSearchParams: () => mocks.params,
+    useIsFocused: () => mocks.focused,
+    useFocusEffect: (effect: () => (() => void) | undefined) =>
+      useEffect(() => (mocks.focused ? effect() : undefined), [effect, mocks.focused]),
+  };
+});
 vi.mock("react-native", () => {
   const view = ({
     children,
@@ -706,18 +727,19 @@ describe("chat settings model row", () => {
     await render();
     expect(container.querySelector('[data-menu="Model"]')).toBeNull();
     const row = container.querySelector<HTMLButtonElement>('button[aria-label="Model"]');
-    expect(row?.getAttribute("aria-valuetext")).toBe("Space default (Model 1)");
+    // A bot that follows the Space default shows the default's model.
+    expect(row?.getAttribute("aria-valuetext")).toBe("Model 1 (OpenRouter)");
     act(() => row!.click());
     expect(mocks.push).toHaveBeenCalledExactlyOnceWith({
       pathname: "/bot-model",
-      params: { botId: "bot-fixture", value: "" },
+      params: { botId: "bot-fixture", value: "openrouter::vendor/model-1a" },
     });
   });
 
   it("stages the model the list hands back until Save", async () => {
     mocks.params = { botId: "bot-fixture" };
     await render();
-    mocks.params = { botId: "bot-fixture", model: "openrouter::vendor/model-3" };
+    mocks.params = { botId: "bot-fixture", model: "openrouter::vendor/model-3c" };
     await act(async () => root.render(<BotSettingsScreen />));
     expect(mocks.setParams).toHaveBeenCalledWith({ model: undefined });
     const row = container.querySelector('button[aria-label="Model"]');
@@ -728,7 +750,7 @@ describe("chat settings model row", () => {
     );
     await act(async () => save!.click());
     expect(mocks.update).toHaveBeenCalledWith(
-      expect.objectContaining({ modelProvider: "openrouter", modelId: "vendor/model-3" }),
+      expect.objectContaining({ modelProvider: "openrouter", modelId: "vendor/model-3c" }),
     );
   });
 });
@@ -761,9 +783,9 @@ describe("chat model list", () => {
   );
 
   it("checks the current model, filters by name or id, and returns the pick", async () => {
-    mocks.params = { botId: "bot-fixture", value: "openrouter::vendor/model-2" };
+    mocks.params = { botId: "bot-fixture", value: "openrouter::vendor/model-2b" };
     await act(async () => root.render(<BotModelScreen />));
-    expect(rows()).toHaveLength(12);
+    expect(rows()).toHaveLength(11);
     expect(mocks.setOptions.mock.lastCall![0].headerSearchBarOptions).toMatchObject({
       hideNavigationBar: false,
     });
@@ -776,26 +798,19 @@ describe("chat model list", () => {
     });
     expect(container.querySelectorAll("h2")).toHaveLength(1);
     expect(container.querySelector("h2")?.textContent).toBe("OpenRouter");
-    expect(rows()[0]?.querySelector("small")?.textContent).toBe("Model 1");
-    expect(rows()[0]!.textContent).toBe("Space defaultModel 1");
     const checked = rows().filter((row) => row.getAttribute("aria-selected") === "true");
     expect(checked.map((row) => row.textContent)).toEqual(["Model 2"]);
     expect(checked[0]!.querySelector("[data-checkmark]")).not.toBeNull();
 
     search("MODEL 1");
-    expect(rows().map((row) => row.textContent)).toEqual([
-      "Space defaultModel 1",
-      "Model 11",
-      "Model 10",
-      "Model 1",
-    ]);
-    search("vendor/model-7");
+    expect(rows().map((row) => row.textContent)).toEqual(["Model 11", "Model 10", "Model 1"]);
+    search("vendor/model-7g");
     expect(rows().map((row) => row.textContent)).toEqual(["Model 7"]);
 
     act(() => (rows()[0] as HTMLButtonElement).click());
     expect(mocks.dismissTo).toHaveBeenCalledExactlyOnceWith({
       pathname: "/bot-settings",
-      params: { botId: "bot-fixture", model: "openrouter::vendor/model-7" },
+      params: { botId: "bot-fixture", model: "openrouter::vendor/model-7g" },
     });
   });
 
@@ -805,22 +820,22 @@ describe("chat model list", () => {
     const initialList = container.querySelector("ul");
     expect(initialList).not.toBeNull();
 
-    search("vendor/model-7");
+    search("vendor/model-7g");
     const filteredList = container.querySelector("ul");
     expect(filteredList).not.toBe(initialList);
-    search("vendor/model-7");
+    search("vendor/model-7g");
     expect(container.querySelector("ul")).toBe(filteredList);
     search("no such model");
     const emptyList = container.querySelector("ul");
     expect(emptyList).not.toBe(filteredList);
     search("no such model");
     expect(container.querySelector("ul")).toBe(emptyList);
-    search("vendor/model-2");
+    search("vendor/model-2b");
     const nextList = container.querySelector("ul");
     expect(nextList).not.toBe(emptyList);
     act(() => mocks.setOptions.mock.lastCall![0].headerSearchBarOptions.onCancelButtonPress());
     expect(container.querySelector("ul")).not.toBe(nextList);
-    expect(rows()).toHaveLength(12);
+    expect(rows()).toHaveLength(11);
   });
 
   it("says when nothing matches", async () => {
@@ -1000,7 +1015,7 @@ describe("provider connection screen", () => {
     );
     expect(onConnected).toHaveBeenCalledWith({
       provider: "openrouter",
-      modelId: "vendor/model-1",
+      modelId: "vendor/model-1a",
       credentialId: CREDENTIAL_ID,
     });
     expect(mocks.replace).toHaveBeenCalledWith({
@@ -1129,14 +1144,14 @@ describe("provider connection screen", () => {
     await act(async () => setupLink!.click());
     expect(mocks.openURL).toHaveBeenCalledWith("https://example.com/security");
     expect(mocks.rpc).not.toHaveBeenCalledWith("models/beginOAuth", expect.anything());
-    mocks.openURL.mockClear();
-    mocks.openURL.mockRejectedValueOnce(new Error("Browser unavailable"));
+    mocks.openBrowser.mockClear();
+    mocks.openBrowser.mockRejectedValueOnce(new Error("Browser unavailable"));
     await act(async () => buttonWithText("2. Get a sign-in code")!.click());
     expect(container.textContent).toContain("paste this code when asked. Then return to Rakazo.");
 
     await act(async () => buttonWithText("Copy code and open")!.click());
     expect(mocks.copyCode).toHaveBeenCalledOnce();
-    expect(mocks.openURL).not.toHaveBeenCalled();
+    expect(mocks.openBrowser).not.toHaveBeenCalled();
     await act(async () => copied.resolve(true));
     expect(container.textContent).toContain("Could not open the sign-in page. Try again.");
     expect(mocks.rpc).not.toHaveBeenCalledWith("models/cancelOAuth", expect.anything());
@@ -1146,7 +1161,7 @@ describe("provider connection screen", () => {
     });
 
     await act(async () => buttonWithText("Copy code and open")!.click());
-    expect(mocks.openURL).toHaveBeenCalledTimes(2);
+    expect(mocks.openBrowser).toHaveBeenCalledTimes(2);
     expect(container.textContent).not.toContain("Could not open the sign-in page. Try again.");
     expect(mocks.rpc).toHaveBeenCalledWith("analytics/modelSignInStep", {
       loginId: "login-fixture",
@@ -1221,7 +1236,7 @@ describe("provider connection settings saves", () => {
 });
 
 describe("model role lists", () => {
-  const model = (index: number) => ({ provider: "openrouter", modelId: `vendor/model-${index}` });
+  const model = (index: number) => ({ provider: "openrouter", modelId: modelId(index) });
   /** A row picked from the list runs on the connection it was listed under. */
   const pinned = (index: number) => ({ ...model(index), credentialId: CREDENTIAL_ID });
   const section = (title: string) =>
@@ -1326,7 +1341,7 @@ describe("model role lists", () => {
         .filter((row) => row.getAttribute("aria-selected") === "true")
         .map((row) => row.textContent),
     ).toEqual(["Model 2"]);
-    searchModels("vendor/model-5");
+    searchModels("vendor/model-5e");
     await act(async () => pickerRows()[0]!.click());
     expect(roleSaves()).toEqual([{ backups: [pinned(5), model(3)] }]);
   });
@@ -1337,8 +1352,15 @@ describe("model role lists", () => {
     await renderModels();
     const ids = (title: string) => mocks.menus.get(title)!.actions.map((action) => action.id);
     expect(ids("Model 1")).toEqual(["thinking", "moveDown", "manage", "remove"]);
-    expect(ids("Model 2")).toEqual(["moveUp", "moveDown", "manageModel", "manage", "remove"]);
-    expect(ids("Model 3")).toEqual(["moveUp", "manage", "remove"]);
+    expect(ids("Model 2")).toEqual([
+      "thinking",
+      "moveUp",
+      "moveDown",
+      "manageModel",
+      "manage",
+      "remove",
+    ]);
+    expect(ids("Model 3")).toEqual(["thinking", "moveUp", "manage", "remove"]);
     expect(rowButton("Main model", "Model 1").getAttribute("data-accessibility-actions")).toBe(
       "Thinking: Default,Thinking: Low,Thinking: Medium,Thinking: High,Move down,Manage provider,Remove",
     );
@@ -1385,6 +1407,15 @@ describe("model role lists", () => {
     );
   });
 
+  it("changes a fallback's thinking in its place in the list", async () => {
+    mocks.primary = model(1);
+    mocks.backups = [model(2), { ...model(3), thinkingLevel: "high" }];
+    await renderModels();
+    expect(rowButton("Main model", "Model 3").textContent).toContain("Thinking: High");
+    await menuAction("Model 3", "thinking:low");
+    expect(roleSaves()).toEqual([{ backups: [model(2), { ...model(3), thinkingLevel: "low" }] }]);
+  });
+
   it("opens the manage screen for a row's provider", async () => {
     mocks.primary = model(1);
     await renderModels();
@@ -1396,6 +1427,29 @@ describe("model role lists", () => {
     const request = modelConnectionRequest(mocks.params.requestId!)!;
     expect(request).toMatchObject({ provider: "openrouter", makeDefault: false });
     expect(request.onConnected).toBeUndefined();
+  });
+
+  it("offers a connection saved in another session while the settings picker is open", async () => {
+    mocks.primary = pinned(1);
+    await renderModels();
+    act(() => rowButton("Main model", "Model 1").click());
+    searchModels(modelId(1));
+    const selected = modelPickerRequest(mocks.params.requestId!)!.selectedKey;
+    expect(pickerRows()).toHaveLength(1);
+
+    mocks.secondConnection = true;
+    await act(async () => {
+      await Promise.all([...preferenceListeners].map((listener) => listener()));
+    });
+
+    expect(modelPickerRequest(mocks.params.requestId!)!.selectedKey).toBe(selected);
+    expect(pickerRows()).toHaveLength(2);
+    await act(async () => pickerRows()[1]!.click());
+    expect(roleSaves()).toEqual([
+      { primary: { ...model(1), credentialId: WORK_CREDENTIAL_ID }, backups: [] },
+    ]);
+    expect(mocks.back).toHaveBeenCalledOnce();
+    expect(rowButton("Main model", "Model 1").textContent).toContain("OpenRouter (Work)");
   });
 
   it("lists providers to connect after the models and reopens the slot on that provider", async () => {
@@ -1475,7 +1529,7 @@ describe("model role lists", () => {
       (next as { params: { requestId: string } }).params.requestId,
     )!;
     expect(picker.selectedKey).toBe(
-      JSON.stringify(["openrouter", "vendor/model-1", CREDENTIAL_ID]),
+      JSON.stringify(["openrouter", "vendor/model-1a", CREDENTIAL_ID]),
     );
     expect(picker.choices).toHaveLength(11);
     await act(async () => picker.onSelect(picker.choices[0]!));
@@ -1488,7 +1542,7 @@ describe("model role lists", () => {
     expect(mocks.setOptions).toHaveBeenCalledWith({ title: "Approval model" });
     expect(pickerRows()[0]?.textContent).toBe("Model 1");
     expect(pickerRows()[0]?.getAttribute("aria-selected")).toBe("true");
-    searchModels("vendor/model-2");
+    searchModels("vendor/model-2b");
     await act(async () => pickerRows()[0]!.click());
     expect(rowTitles("Approval model")).toEqual(["Model 2"]);
     act(() => rowButton("Approval model", "Model 2").click());
@@ -1591,7 +1645,10 @@ describe("model role lists", () => {
     mocks.connected = false;
     await renderModels();
     expect(rowTitles()).toEqual(["Model 2"]);
-    expect(mocks.menus.get("Model 2")!.actions.map((action) => action.id)).toEqual(["remove"]);
+    expect(mocks.menus.get("Model 2")!.actions.map((action) => action.id)).toEqual([
+      "thinking",
+      "remove",
+    ]);
   });
 });
 
@@ -1696,6 +1753,23 @@ describe("initial model picker scroll", () => {
     if (interaction === "query") searchModels("Model");
     else if (interaction === "drag") act(() => (mocks.listProps.onScrollBeginDrag as () => void)());
     else act(() => root.render(null));
+    act(() => vi.advanceTimersByTime(100));
+    expect(mocks.scrollToLocation).toHaveBeenCalledOnce();
+  });
+
+  it("skips a queued scroll retry if the sections shrink before the timer fires", async () => {
+    vi.useFakeTimers();
+    await render();
+    fail();
+    await act(async () =>
+      root.render(
+        <ModelPickerList
+          choices={[choices[0]!]}
+          selectedKey="model-20"
+          onSelect={() => undefined}
+        />,
+      ),
+    );
     act(() => vi.advanceTimersByTime(100));
     expect(mocks.scrollToLocation).toHaveBeenCalledOnce();
   });
@@ -1850,7 +1924,7 @@ describe("shared model picker presentation", () => {
 describe("several connections for one provider", () => {
   const model = (index: number, credentialId?: string) => ({
     provider: "openrouter",
-    modelId: `vendor/model-${index}`,
+    modelId: modelId(index),
     ...(credentialId ? { credentialId } : {}),
   });
   const section = (title: string) =>
@@ -1887,10 +1961,10 @@ describe("several connections for one provider", () => {
     ]);
     // The running model is offered again on the other account.
     const picker = modelPickerRequest(mocks.params.requestId!)!;
-    expect(picker.choices.filter((choice) => choice.modelId === "vendor/model-1")).toHaveLength(1);
+    expect(picker.choices.filter((choice) => choice.modelId === "vendor/model-1a")).toHaveLength(1);
     const work = picker.choices.find(
       (choice) =>
-        choice.providerLabel === "OpenRouter (Work)" && choice.modelId === "vendor/model-1",
+        choice.providerLabel === "OpenRouter (Work)" && choice.modelId === "vendor/model-1a",
     )!;
     await act(async () => picker.onSelect(work));
     expect(roleSaves()).toEqual([{ backups: [model(1, WORK_CREDENTIAL_ID)] }]);

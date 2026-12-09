@@ -1,5 +1,5 @@
 import { Trans, useLingui } from "@lingui/react/macro";
-import type { ComputerMode, ThinkingLevel } from "@rakazo/contracts";
+import type { ComputerMode, ConversationMode, ThinkingLevel } from "@rakazo/contracts";
 import {
   BOT_COMPUTER_MODES,
   BOT_DESCRIPTION_MAX_LENGTH,
@@ -10,6 +10,8 @@ import { thinkingLevelLabel } from "@rakazo/i18n/thinking-level";
 import { Button, OptionSelect, SectionHeading, Switch, Textarea, Toggle } from "@rakazo/ui-web";
 import { X } from "lucide-react";
 import type { ReactNode, RefObject } from "react";
+import { useState } from "react";
+import { ConfirmDialog } from "../../../components/ConfirmDialog";
 import { ChatModelPicker } from "../chat/chat-model-picker";
 
 export function ComputerModePicker({
@@ -97,22 +99,24 @@ function humanizeTool(name: string) {
 export function ModelRow({
   ids,
   containerRef,
+  locked,
   choices,
   value,
   onModelChange,
   thinkingOptions,
   thinkingLevel,
-  defaultThinkingLevel,
   onThinkingLevelChange,
 }: {
   ids: string;
   containerRef: RefObject<HTMLDivElement | null>;
+  /** The model the Space runs every bot on, shown in place of the bot's own. */
+  locked?: string;
   choices: readonly ChatModelChoice[];
   value: string;
   onModelChange: (key: string) => void;
   thinkingOptions: ThinkingLevel[];
-  thinkingLevel: string;
-  defaultThinkingLevel: ThinkingLevel;
+  /** The level in use, the model's default while none is saved. */
+  thinkingLevel: ThinkingLevel;
   onThinkingLevelChange: (level: string) => void;
 }) {
   const { t } = useLingui();
@@ -124,9 +128,11 @@ export function ModelRow({
           choices={choices}
           value={value}
           onChange={onModelChange}
+          disabled={locked !== undefined}
+          selectedLabel={locked}
         />
       </div>
-      {thinkingOptions.length ? (
+      {thinkingOptions.length && locked === undefined ? (
         <label
           htmlFor={`${ids}-thinking`}
           className="flex min-h-12 items-center justify-between gap-3 text-body text-foreground"
@@ -137,13 +143,10 @@ export function ModelRow({
             className="w-fit max-w-2/3"
             value={thinkingLevel}
             onValueChange={onThinkingLevelChange}
-            options={[
-              { value: "", label: t`Default (${thinkingLevelLabel(defaultThinkingLevel)})` },
-              ...thinkingOptions.map((level) => ({
-                value: level,
-                label: thinkingLevelLabel(level),
-              })),
-            ]}
+            options={thinkingOptions.map((level) => ({
+              value: level,
+              label: thinkingLevelLabel(level),
+            }))}
           />
         </label>
       ) : null}
@@ -181,6 +184,63 @@ export function VoiceRow({
         ]}
       />
     </label>
+  );
+}
+
+/** Whether the Space shares one chat with the bot, or each member gets a private one. */
+export function ConversationModeRow({
+  ids,
+  mode,
+  disabled,
+  onModeChange,
+}: {
+  ids: string;
+  mode: ConversationMode;
+  disabled: boolean;
+  onModeChange: (mode: ConversationMode) => void;
+}) {
+  const { t } = useLingui();
+  // A switch changes where every member's next message goes, so it is confirmed once here.
+  const [confirming, setConfirming] = useState<ConversationMode | null>(null);
+  return (
+    <div className="py-2">
+      <label
+        htmlFor={`${ids}-conversations`}
+        className="flex min-h-10 items-center justify-between gap-3 text-body text-foreground"
+      >
+        <Trans>Conversations</Trans>
+        <OptionSelect
+          id={`${ids}-conversations`}
+          className="w-fit max-w-2/3"
+          value={mode}
+          disabled={disabled}
+          onValueChange={(next) => {
+            if (next !== mode) setConfirming(next);
+          }}
+          options={[
+            { value: "shared", label: t`Shared` },
+            { value: "private", label: t`Private per member` },
+          ]}
+        />
+      </label>
+      {confirming ? (
+        <ConfirmDialog
+          variant="default"
+          onCancel={() => setConfirming(null)}
+          title={confirming === "private" ? t`Make chats private?` : t`Make chats shared?`}
+          description={
+            confirming === "private"
+              ? t`Each member gets their own chat and computer.`
+              : t`Private chats stay private.`
+          }
+          confirmLabel={confirming === "private" ? t`Make private` : t`Make shared`}
+          onConfirm={() => {
+            setConfirming(null);
+            onModeChange(confirming);
+          }}
+        />
+      ) : null}
+    </div>
   );
 }
 

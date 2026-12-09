@@ -139,7 +139,10 @@ export function AgentImportPlanReview({
       default: defaultNote,
       reconnect: t`Connect it again`,
       contains_key: keyNote,
+      not_copied: "",
     })[reason];
+  const skippedLabel = ({ path, reason }: { path: string; reason: AgentImportSkipReason }) =>
+    reason !== "not_copied" ? path : path === "files" ? t`Workspace files` : t`Chat history`;
   const warningText = (warning: AgentImportWarning) =>
     warning === "runs_code"
       ? t`Contains code to run`
@@ -169,6 +172,9 @@ export function AgentImportPlanReview({
       {text}
     </span>
   );
+
+  const formatBytes = (bytes: number) =>
+    bytes < 1024 ? t`${bytes} B` : t`${(bytes / 1024).toFixed(1)} KB`;
 
   // Comes over differently than it was: its row starts open so that is seen before Create.
   const changed = (entries: readonly { warnings: AgentImportWarning[] }[]) =>
@@ -430,6 +436,18 @@ export function AgentImportPlanReview({
               changed(plan.routines),
             )
           : null}
+        {plan.workspaceFiles?.length
+          ? section(
+              "agent-import-workspace-files",
+              <Trans>Workspace files</Trans>,
+              plan.workspaceFiles,
+              <ul>
+                {plan.workspaceFiles.map((entry) =>
+                  item(entry.id, entry.title, entry.content, note(formatBytes(entry.size))),
+                )}
+              </ul>,
+            )
+          : null}
         {secretsAvailable ? (
           <section className={`py-1 ${sectionClass}`} data-testid="agent-import-keys">
             <Label className="min-h-9 gap-3 font-normal text-body text-foreground">
@@ -453,7 +471,11 @@ export function AgentImportPlanReview({
           </section>
         ) : null}
         {plan.skipped.length ? (
-          <Collapsible className={sectionClass} data-testid="agent-import-skipped">
+          <Collapsible
+            className={sectionClass}
+            data-testid="agent-import-skipped"
+            defaultOpen={plan.skipped.some((entry) => entry.reason === "not_copied")}
+          >
             <div className="flex items-center gap-3">
               <h3 className={`min-w-0 flex-1 ${headingClass}`}>
                 <CollapsibleTrigger className={triggerClass}>
@@ -470,7 +492,7 @@ export function AgentImportPlanReview({
               <ul className="pb-3 text-body-sm text-muted-foreground">
                 {plan.skipped.map((entry, index) => (
                   <li key={`${index}:${entry.path}`} className="py-1">
-                    <span>{entry.path}</span>
+                    <span>{skippedLabel(entry)}</span>
                     <span className="ml-2 text-muted-foreground/70">
                       {skipReason(entry.reason)}
                     </span>

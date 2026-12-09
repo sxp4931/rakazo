@@ -2,6 +2,11 @@ import { expect, test } from "@playwright/test";
 import type { AccessGrant } from "@rakazo/contracts";
 import { captureScreenshot, completeOnboarding, makeAdmin, signup } from "../helpers/helpers";
 
+test.afterEach(async ({ page }) => {
+  // A makeAdmin route.fetch can still be in flight when the test finishes.
+  await page.unrouteAll({ behavior: "wait" });
+});
+
 test("an admin grants free access to an email", async ({ page }, testInfo) => {
   const stamp = Date.now();
   const admin = `access-admin-${stamp}@rakazo.test`;
@@ -12,8 +17,9 @@ test("an admin grants free access to an email", async ({ page }, testInfo) => {
     {
       id: "grant-qa",
       email: "qa@example.test",
-      creditCents: 10_000,
-      freeMonths: 0,
+      creditCents: 0,
+      freeMonths: 6,
+      byokTier: "max",
       createdBy: admin,
       status: "applied",
       createdAt: "2026-10-01T09:00:00.000Z",
@@ -53,6 +59,7 @@ test("an admin grants free access to an email", async ({ page }, testInfo) => {
   await page.goto("/admin/access");
   const list = page.getByTestId("access-grants");
   await expect(list.getByRole("listitem")).toHaveCount(1);
+  await expect(list.getByRole("listitem", { name: "qa@example.test" })).toContainText("Max");
   const grant = page.getByRole("button", { name: "Grant", exact: true });
   await page.getByLabel("Email").fill("friend@example.test");
   await expect(grant).toBeDisabled();

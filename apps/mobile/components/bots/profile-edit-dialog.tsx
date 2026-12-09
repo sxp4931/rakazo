@@ -14,6 +14,7 @@ import { NativeSymbol } from "../native/native-symbol";
 export function useTextEditDialog(
   label: string,
   maxLength: number,
+  saveLabel?: string,
   preserveWhitespace = false,
 ): {
   ask: (value: string, onCommit: (next: string) => void) => void;
@@ -39,6 +40,7 @@ export function useTextEditDialog(
       title: label,
       message,
       value,
+      saveLabel,
       onSave: (next) => commit(next ?? value, onCommit),
     });
   }
@@ -67,7 +69,7 @@ export function useTextEditDialog(
               style={{ minHeight: 44, color: tokens.foreground }}
             />
             <NativeActionButton
-              label={t`Save`}
+              label={saveLabel ?? t`Save`}
               onPress={() => commit(asked.draft, asked.onCommit)}
             />
             <NativeActionButton
@@ -102,7 +104,7 @@ export function ProfileEditDialog({
   onCommit: (value: string) => Promise<void>;
 }) {
   const tokens = useMobileTokens();
-  const edit = useTextEditDialog(label, maxLength, preserveWhitespace);
+  const edit = useTextEditDialog(label, maxLength, undefined, preserveWhitespace);
   return (
     <>
       <Pressable

@@ -6,6 +6,7 @@ import type {
   AutoReviewProvider,
   BrowserProvider,
   ConnectorProvider,
+  CredentialProxyProvider,
   JobPublisher,
   ManagedConnectorProvider,
   MediaGenerationProvider,
@@ -13,6 +14,8 @@ import type {
   NotificationProvider,
   PaidServiceProvider,
   PaymentWalletProvider,
+  ProductAnalytics,
+  RealtimeFanout,
   SandboxProvider,
   SecretStore,
   TransactionalEmailProvider,
@@ -25,9 +28,11 @@ import type {
   UserCloudAgents,
 } from "../../cloud-agents/cloud-agent-factory.js";
 import type { UserDeviceGateway } from "../../computers/host/user-device-protocol.js";
+import type { McpEventClient } from "../../mcp/events/event-client.js";
 import type { RemoteTransportDependencies } from "../../mcp/remote-mcp.js";
 import type { MemoryProviderResolver } from "../../memory/memory-provider-factory.js";
 import type { MessagingDelivery } from "../../messaging/messaging-delivery.js";
+import type { PhoneCallService } from "../../phone-calls/phone-call-service.js";
 import type { CodexLiveCatalog } from "../../runtime/pi/models/pi-codex-catalog.js";
 import type { TicketChangeNotifier } from "../../tasks/ticket-changes.js";
 
@@ -46,6 +51,10 @@ export interface ExecutorDeps {
   home: AgentHomeStore;
   artifacts?: ArtifactStore;
   connector?: ConnectorProvider;
+  mcpEvents?: Pick<
+    McpEventClient,
+    "poll" | "stillAuthorized" | "servers" | "types" | "schema" | "validate"
+  >;
   connectors?: {
     managed(id: string): ManagedConnectorProvider | undefined;
     managedProviders?(): ManagedConnectorProvider[];
@@ -53,6 +62,8 @@ export interface ExecutorDeps {
   secrets: string[];
   secretStore: SecretStore;
   billingEnabled?: boolean;
+  /** Measures when a run first spends an own-key plan's credit grant. */
+  analytics?: ProductAnalytics;
   deploymentModelKey?: string;
   /** The deployment default model can run; see resolveDeploymentModel. */
   deploymentModelConfigured?: boolean;
@@ -64,6 +75,8 @@ export interface ExecutorDeps {
   /** Labs features this deployment turns on for every account. */
   deploymentLabs?: readonly LabFeature[];
   phoneCallsEnabled?: boolean;
+  /** Calls a bot places to phone numbers; absent where telephony is not configured. */
+  phoneCalls?: PhoneCallService;
   /** The domain bot email addresses are on; absent when this server receives no email. */
   inboundEmailDomain?: string;
   /** Sends a bot's email from its own address; absent when this server sends no email. */
@@ -72,7 +85,14 @@ export interface ExecutorDeps {
   phoneCallRingSeconds?: number;
   /** Messaging surface; absent means zero identity queries and no chat prompts. */
   messaging?: {
-    hasIdentity(botId: string): Promise<boolean>;
+    /**
+     * Whether this chat reaches a chat app: a member's private chat their own link, a shared
+     * chat its owner's.
+     */
+    hasIdentity(
+      bot: { id: string; userId: string; conversationMode: string },
+      privateMemberUserId: string | null,
+    ): Promise<boolean>;
     /** Names of the chat apps people can connect on this deployment. */
     chatApps?(): string[];
   };
@@ -85,6 +105,7 @@ export interface ExecutorDeps {
   web?: WebProvider;
   mediaGeneration?: MediaGenerationProvider;
   paidServices?: PaidServiceProvider;
+  credentialProxy?: CredentialProxyProvider;
   /** Page browser (DOM refs) on the bot computer. Defaults to the sandbox live browser when supported. */
   browser?: BrowserProvider;
   secretHttp?: RemoteTransportDependencies;
@@ -112,6 +133,8 @@ export interface ExecutorDeps {
    * `shutdownSignal` (see `drainRuns`): from then on it claims no run.
    */
   stoppingSignal?: AbortSignal;
+  /** Tells running attempts their run or computer lease changed; without it they poll as before. */
+  realtime?: RealtimeFanout;
   /** Set by withRunLease for one attempt; that run's history writes carry its lease. */
   runLease?: RunLease & { runId: string };
 }

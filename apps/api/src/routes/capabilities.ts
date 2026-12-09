@@ -3,6 +3,7 @@ import { ORPCError } from "@orpc/server";
 import {
   applyMcpSourcePreset,
   createPluginMarketplace,
+  installsInPart,
   isTransientFetchError,
   pluginPreviewDto,
   prepareApiInstall,
@@ -11,16 +12,26 @@ import {
   verifyMcpInstall,
 } from "@rakazo/adapters";
 import type { Actor } from "@rakazo/contracts";
-import { ConnectionSetupError } from "@rakazo/contracts";
+import { ConnectionSetupError, spaceToolKey } from "@rakazo/contracts";
 import {
   ClientError,
   comparePlugins,
   containsSecret,
-  MCP_SOURCE_PRESETS,
+  mapConcurrent,
   matchesPluginQuery,
+  mcpSourcePresetsFor,
 } from "@rakazo/core";
 import type { Prisma } from "@rakazo/db";
-import { AVAILABILITY_SELECT, availableInSpace, itemSecretIn, spaceAvailability } from "@rakazo/db";
+import {
+  AVAILABILITY_SELECT,
+  allowConnectedTool,
+  assertToolAllowed,
+  itemSecretIn,
+  managedOrganizationId,
+  OrganizationAdminRequiredError,
+  personalOrOrganizationItemIn,
+  spaceAvailability,
+} from "@rakazo/db";
 import { requireAdmin } from "../auth/admins.js";
 import { searchIntegrationCatalog } from "../integrations/integration-catalog.js";
 import { assertMcpRemoteEndpoint, mayUsePrivateEndpoint } from "../integrations/mcp-servers.js";
@@ -36,26 +47,36 @@ import {
   listPluginSubmissions,
   reviewPluginSubmission,
 } from "../integrations/plugin-submissions.js";
+import { signalOrganizationCapabilities } from "../spaces/organization-capabilities.js";
 import type { RouterContext } from "./context.js";
 
 export function capabilitiesRoutes(ctx: RouterContext) {
-  const { deps, removeMcpServerInTransaction, authed } = ctx;
+  const { deps, mcpOAuth, removeMcpServerInTransaction, authed } = ctx;
+  const inspectOAuth = (endpoint: string, signal?: AbortSignal) =>
+    mcpOAuth.inspectOAuthRequirements(endpoint, signal);
+  const onOrganizationChange = (id: string) =>
+    signalOrganizationCapabilities(deps.prisma, deps.events, id);
   const pluginMarketplace = createPluginMarketplace(deps.pluginMarketplaceRead);
   /** Removes an install and, for a plugin, the servers, secrets and skills it added. */
   const removeInstall = async (actor: Actor, id: string) => {
     const notify: Array<{ threadId: string; seq: number }> = [];
-    await deps.prisma.$transaction(async (tx) => {
+    const organizationId = await deps.prisma.$transaction(async (tx) => {
       // Parts changes hold this lock while adding children; reading them without it could
       // miss a connector committed meanwhile and leave its secret behind.
+      const managedId = await managedOrganizationId(tx, actor);
       await lockPluginInstalls(tx, actor);
+      if (managedId) await lockPluginInstalls(tx, actor, managedId);
       const existing = await tx.capabilityInstall.findFirst({
-        where: { id, ...availableInSpace(actor) },
+        where: { id, ...personalOrOrganizationItemIn(actor) },
       });
       if (!existing) return;
+      if (existing.organizationId && existing.organizationId !== managedId) {
+        throw new OrganizationAdminRequiredError();
+      }
       if (existing.kind === "plugin") {
         const servers = await tx.mcpServer.findMany({
-          where: { installId: existing.id, userId: actor.userId },
-          select: { id: true, secretId: true },
+          where: { installId: existing.id },
+          select: { id: true, secretId: true, organizationId: true },
         });
         for (const server of servers) {
           notify.push(...(await removeMcpServerInTransaction(tx, actor, server)));
@@ -73,7 +94,9 @@ export function capabilitiesRoutes(ctx: RouterContext) {
           });
         }
       }
+      return existing.organizationId;
     });
+    if (organizationId) await onOrganizationChange(organizationId);
     for (const event of notify) await deps.events.notify(event.threadId, event.seq);
   };
   return {
@@ -104,8 +127,9 @@ export function capabilitiesRoutes(ctx: RouterContext) {
     },
     capabilities: {
       list: authed.capabilities.list.handler(async ({ context }) => {
+        const managedId = await managedOrganizationId(deps.prisma, context.actor);
         const rows = await deps.prisma.capabilityInstall.findMany({
-          where: availableInSpace(context.actor),
+          where: personalOrOrganizationItemIn(context.actor),
           include: { availableIn: AVAILABILITY_SELECT },
         });
         return rows.map((row) => ({
@@ -117,11 +141,15 @@ export function capabilitiesRoutes(ctx: RouterContext) {
           digest: row.digest,
           secretConfigured: Boolean(row.secretId),
           config: installConfig(row),
-          availability: spaceAvailability(row),
+          ...(row.organizationId
+            ? { organization: true, manageable: row.organizationId === managedId }
+            : { availability: spaceAvailability(row) }),
           createdAt: row.createdAt.toISOString(),
         }));
       }),
-      sourcePresets: authed.capabilities.sourcePresets.handler(() => MCP_SOURCE_PRESETS),
+      sourcePresets: authed.capabilities.sourcePresets.handler(() =>
+        mcpSourcePresetsFor(deps.env.webOrigin),
+      ),
       catalogSearch: authed.capabilities.catalogSearch.handler(async ({ context, input }) => {
         const baseUrl =
           deps.env.integrationsCatalogUrl ??
@@ -142,13 +170,18 @@ export function capabilitiesRoutes(ctx: RouterContext) {
               prisma: deps.prisma,
               secrets: deps.secrets,
               fetcher: deps.pluginRepoFetcher,
+              onOrganizationChange,
               assertEndpoint: (endpoint) => assertMcpRemoteEndpoint(endpoint, deps),
+              inspectOAuth,
             },
             context.actor,
             input,
             context.signal,
           );
         }
+        if (input.organization)
+          throw new ClientError("BAD_REQUEST", "Only plugins can be shared here.");
+        if (input.kind !== "skill") await assertToolAllowed(deps.prisma, context.actor);
         let source = input.source.trim();
         let config = input.config;
         const credential = input.credential?.trim() || undefined;
@@ -235,7 +268,7 @@ export function capabilitiesRoutes(ctx: RouterContext) {
               },
             });
           }
-          return tx.capabilityInstall.create({
+          const install = await tx.capabilityInstall.create({
             data: {
               spaceId: context.actor.spaceId,
               userId: context.actor.userId,
@@ -249,6 +282,9 @@ export function capabilitiesRoutes(ctx: RouterContext) {
               version: "1.0.0",
             },
           });
+          if (input.kind !== "skill")
+            await allowConnectedTool(tx, context.actor, [spaceToolKey("capability", install.id)]);
+          return install;
         });
         return {
           id: row.id,
@@ -273,12 +309,25 @@ export function capabilitiesRoutes(ctx: RouterContext) {
           for (const server of preview.mcpServers) {
             await assertMcpRemoteEndpoint(server.endpoint, deps);
           }
-          // Browse lists only plugins that install completely; one that turns out partial leaves it.
-          if (preview.skipped.some((part) => part.kind !== "unsupported_field"))
-            pluginMarketplace.markUnreadable(input.source);
+          // Browse lists only plugins that install everything they run; one that turns out partial leaves it.
+          if (installsInPart(preview)) pluginMarketplace.markUnreadable(input.source);
           else pluginMarketplace.clearUnreadable(input.source);
+          const dto = pluginPreviewDto(preview);
+          // A server whose plugin sends its own headers already authenticates without OAuth.
+          const mcpServers = await mapConcurrent(dto.mcpServers, 4, async (server) => {
+            if (server.staticHeaderKeys.length) return server;
+            const inspected = await inspectOAuth(server.endpoint, context.signal);
+            return {
+              ...server,
+              ...(inspected.oauthClientRequired ? { oauthClientRequired: true } : {}),
+              ...(inspected.authorizationServer
+                ? { oauthAuthorizationServer: inspected.authorizationServer }
+                : {}),
+            };
+          });
           return {
-            ...pluginPreviewDto(preview),
+            ...dto,
+            mcpServers,
             pinnedSource: `${preview.source.gitUrl}@${preview.resolvedSha}${preview.source.subdir ? `#${preview.source.subdir}` : ""}`,
             installedSource: `${preview.source.gitUrl}${preview.source.subdir ? `#${preview.source.subdir}` : ""}`,
           };
@@ -305,7 +354,9 @@ export function capabilitiesRoutes(ctx: RouterContext) {
             prisma: deps.prisma,
             secrets: deps.secrets,
             fetcher: deps.pluginRepoFetcher,
+            onOrganizationChange,
             assertEndpoint: (endpoint) => assertMcpRemoteEndpoint(endpoint, deps),
+            inspectOAuth,
             removeServer: async (tx, server) =>
               notify.push(...(await removeMcpServerInTransaction(tx, context.actor, server))),
           },

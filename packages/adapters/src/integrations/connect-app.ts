@@ -1,12 +1,17 @@
 import type { AdapterContext, ManagedConnectorProvider } from "@rakazo/adapter-kit";
+import { spaceToolKey } from "@rakazo/contracts";
 import { appConnectCard, matchAppCatalog, matchesAppConnection } from "@rakazo/core";
 import type { PrismaClient, ThreadEvents } from "@rakazo/db";
 import {
   appendEventInTransaction,
+  assertToolAllowed,
   createThreadMessageInTransaction,
   storedMessageBlocks,
   THREAD_LOCK_TRANSACTION_OPTIONS,
+  ToolNotAllowedError,
 } from "@rakazo/db";
+import { bestEffort } from "@rakazo/logging";
+import { loadOrganizationReconnectCheck } from "./connection-context.js";
 import { DEFAULT_CONNECTOR_ID } from "./connector-registry.js";
 
 const RECENT_MESSAGES = 50;
@@ -30,7 +35,17 @@ export async function connectApp(
           const query = await provider.catalog(context, app.trim());
           // A provider's text search may not recognize a featured alias such as gcal.
           const entries = matchAppCatalog(query, app) ? query : await provider.catalog(context);
-          return entries.filter((entry) => entry.connectorId === provider.describe().id);
+          return entries
+            .filter((entry) => entry.connectorId === provider.describe().id)
+            .map((entry) => {
+              const shared = context.connectedConnections?.some(
+                (connection) =>
+                  connection.organizationId &&
+                  connection.connectorId === entry.connectorId &&
+                  connection.externalId.toLowerCase() === entry.slug.toLowerCase(),
+              );
+              return shared ? { ...entry, connected: true } : entry;
+            });
         } catch {
           return [];
         }
@@ -44,15 +59,46 @@ export async function connectApp(
       app,
     ) ?? matchAppCatalog(catalog, app);
   if (!entry) return { error: "No such app is available in the connector catalog." };
+  try {
+    await assertToolAllowed(deps.prisma, context, [spaceToolKey("app", entry.slug)]);
+  } catch (error) {
+    if (error instanceof ToolNotAllowedError) return { error: error.message };
+    throw error;
+  }
   const provider = providers.find((provider) => provider.describe().id === entry.connectorId);
-  const reconnect =
-    entry.connected && ((await provider?.needsReconnect?.(context, entry.slug)) ?? false);
+  const matching = context.connectedConnections?.filter(
+    (row) =>
+      row.connectorId === entry.connectorId &&
+      row.externalId.toLowerCase() === entry.slug.toLowerCase(),
+  );
+  const sharedAccounts = matching?.filter((row) => row.organizationId) ?? [];
+  const shared = sharedAccounts[0];
+  const orgOnly = shared && !matching?.some((row) => !row.organizationId);
+  const checkShared =
+    orgOnly && provider
+      ? await bestEffort(
+          "check organization app sign-in",
+          loadOrganizationReconnectCheck(provider, {
+            ...context,
+            organizationId: shared.organizationId,
+          }),
+        )
+      : undefined;
+  const reconnect = orgOnly
+    ? checkShared &&
+      sharedAccounts.every((row) =>
+        checkShared({ provider: entry.slug, providerRef: row.providerRef ?? null }),
+      )
+    : entry.connected && ((await provider?.needsReconnect?.(context, entry.slug)) ?? false);
   if (entry.connected && !reconnect)
     return {
       status: "connected",
       message: "This app is already connected and its tools are available.",
     };
-  const block = appConnectCard({ ...entry, connected: false });
+  const block = {
+    ...appConnectCard({ ...entry, connected: false }),
+    ...(orgOnly ? { organizationConnectionId: shared.id } : {}),
+  };
   const committed = await deps.prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT id FROM threads WHERE id = ${target.threadId} FOR UPDATE`;
     const nonce = `connect-app:${effectId}`;
@@ -61,9 +107,9 @@ export async function connectApp(
       select: { id: true },
     });
     if (replayed) return null;
-    // Only recent cards count as already shown; an old one far up the chat should not block a new one.
+    // A later request needs a card tied to its own run, even when the app is the same.
     const recent = await tx.message.findMany({
-      where: { threadId: target.threadId },
+      where: { threadId: target.threadId, runId: target.id },
       select: { id: true, blocks: true },
       orderBy: { createdAt: "desc" },
       take: RECENT_MESSAGES,
@@ -73,7 +119,8 @@ export async function connectApp(
         storedMessageBlocks(message).some(
           (candidate) =>
             matchesAppConnection(candidate, entry.connectorId, entry.slug, DEFAULT_CONNECTOR_ID) &&
-            candidate.status === "pending",
+            candidate.status === "pending" &&
+            candidate.organizationConnectionId === block.organizationConnectionId,
         ),
       )
     )

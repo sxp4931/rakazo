@@ -1,5 +1,7 @@
 import { ORPCError } from "@orpc/server";
+import { lockMcpOAuthMaterial } from "@rakazo/adapters";
 import type { AccountItem, Actor, AvailabilityKind, SpaceAvailability } from "@rakazo/contracts";
+import { ClientError } from "@rakazo/core";
 import type { Prisma, PrismaClient } from "@rakazo/db";
 import {
   AVAILABILITY_SELECT,
@@ -30,6 +32,13 @@ async function assertOwnSpaces(
 }
 
 type Joined = { spaceId: string; userId: string; allSpaces: boolean; secretId?: string | null };
+
+/** A member's own server; an organization's is never placed in Spaces, so it is left out. */
+function personalItem<Row extends { spaceId: string | null; userId: string | null }>(
+  row: Row | null,
+) {
+  return row?.spaceId && row.userId ? { ...row, spaceId: row.spaceId, userId: row.userId } : null;
+}
 
 /** Secrets of an item available beyond one space are the account's, so every such space reads them. */
 async function settleSecret(
@@ -115,16 +124,24 @@ async function place(
       return;
     }
     if (kind === "mcpServer") {
+      // Adding an account holds this lock, so the list below has every account of the server.
+      await lockOwner(tx, actor.userId, "names:mcpServer");
+      // An account goes wherever its server does, in every Space.
+      const accountIds = await tx.mcpServer.findMany({
+        where: { accountOfId: item.id, userId: actor.userId },
+        select: { id: true },
+      });
+      // Each row's secret is rewritten below; in id order, as an address change takes them.
+      for (const id of [item.id, ...accountIds.map((row) => row.id)].sort())
+        await lockMcpOAuthMaterial(tx, id);
       const server = await tx.mcpServer.findUniqueOrThrow({ where: { id: item.id } });
-      await assertNameFreeWhereAvailable(
-        tx,
-        "mcpServer",
-        actor,
-        server.slug,
-        availability,
-        server.id,
-      );
-      await applyToServer(tx, actor, server, home, availability);
+      const accounts = await tx.mcpServer.findMany({
+        where: { accountOfId: server.id, userId: actor.userId },
+      });
+      for (const row of [server, ...accounts])
+        await assertNameFreeWhereAvailable(tx, "mcpServer", actor, row.slug, availability, row.id);
+      for (const row of [server, ...accounts])
+        await applyToServer(tx, actor, row, home, availability);
       return;
     }
     const [skills, servers] = await Promise.all([
@@ -176,13 +193,15 @@ export async function setAvailability(
     await assertOwnSpaces(tx, actor, input.spaceIds);
     const visible = { id: input.id, ...availableInSpace(actor) };
     // A plugin's own skills and connectors are placed through the plugin.
-    const item: (Joined & { id: string }) | null =
+    const item: (Joined & { id: string; accountOfId?: string | null }) | null =
       input.kind === "skill"
-        ? await tx.agentSkill.findFirst({ where: { ...visible, source: "user" } })
+        ? personalItem(await tx.agentSkill.findFirst({ where: { ...visible, source: "user" } }))
         : input.kind === "mcpServer"
-          ? await tx.mcpServer.findFirst({ where: { ...visible, installId: null } })
-          : await tx.capabilityInstall.findFirst({ where: visible });
+          ? personalItem(await tx.mcpServer.findFirst({ where: { ...visible, installId: null } }))
+          : personalItem(await tx.capabilityInstall.findFirst({ where: visible }));
     if (!item) throw new ORPCError("NOT_FOUND");
+    if (item.accountOfId)
+      throw new ClientError("BAD_REQUEST", "An MCP account is available wherever its server is.");
     return place(tx, actor, input.kind, item, input);
   });
 }
@@ -199,8 +218,9 @@ async function ownItems(tx: Prisma.TransactionClient, actor: Actor): Promise<Own
         include,
         orderBy: { name: "asc" },
       }),
+      // An account follows its server, so it is never placed on its own.
       tx.mcpServer.findMany({
-        where: { userId: actor.userId, installId: null },
+        where: { userId: actor.userId, installId: null, accountOfId: null },
         include,
         orderBy: { name: "asc" },
       }),
@@ -223,9 +243,18 @@ async function ownItems(tx: Prisma.TransactionClient, actor: Actor): Promise<Own
       row,
     });
     return [
-      ...installs.map((row) => item("install", row)),
-      ...servers.map((row) => item("mcpServer", row)),
-      ...skills.map((row) => item("skill", row)),
+      ...installs.flatMap((row) => {
+        const own = personalItem(row);
+        return own ? [item("install", own)] : [];
+      }),
+      ...servers.flatMap((row) => {
+        const own = personalItem(row);
+        return own ? [item("mcpServer", own)] : [];
+      }),
+      ...skills.flatMap((row) => {
+        const own = personalItem(row);
+        return own ? [item("skill", own)] : [];
+      }),
     ];
   });
 }
@@ -282,7 +311,11 @@ export async function rehomeItemsLeaving(prisma: PrismaClient, spaceId: string):
     const where = { spaceId, OR: [{ allSpaces: true }, { availableIn: { some: {} } }] };
     const [installs, servers, skills] = await Promise.all([
       prisma.capabilityInstall.findMany({ where, include }),
-      prisma.mcpServer.findMany({ where: { ...where, installId: null }, include }),
+      // An account moves with its server below, so the two share one outcome.
+      prisma.mcpServer.findMany({
+        where: { ...where, installId: null, accountOfId: null },
+        include,
+      }),
       prisma.agentSkill.findMany({ where: { ...where, installId: null }, include }),
     ]);
     const nextHome = async (row: {
@@ -321,8 +354,15 @@ export async function rehomeItemsLeaving(prisma: PrismaClient, spaceId: string):
               where: { installId: row.id, spaceId: home },
             });
           } else if (kind === "mcpServer") {
-            await tx.mcpServer.update({ where: { id: row.id }, data: { spaceId: home } });
-            await tx.mcpServerSpace.deleteMany({ where: { serverId: row.id, spaceId: home } });
+            // Adding an account holds this lock, so every account of the server moves with it.
+            await lockOwner(tx, row.userId, "names:mcpServer");
+            const accounts = await tx.mcpServer.findMany({
+              where: { accountOfId: row.id, spaceId },
+              select: { id: true },
+            });
+            const ids = [row.id, ...accounts.map((account) => account.id)];
+            await tx.mcpServer.updateMany({ where: { id: { in: ids } }, data: { spaceId: home } });
+            await tx.mcpServerSpace.deleteMany({ where: { serverId: { in: ids }, spaceId: home } });
           } else {
             await tx.agentSkill.update({ where: { id: row.id }, data: { spaceId: home } });
             await tx.agentSkillSpace.deleteMany({ where: { skillId: row.id, spaceId: home } });
@@ -332,9 +372,13 @@ export async function rehomeItemsLeaving(prisma: PrismaClient, spaceId: string):
         if (!isUniqueViolation(error)) throw error;
       }
     };
-    for (const row of installs) await move("install", row);
-    for (const row of servers) await move("mcpServer", row);
-    for (const row of skills) await move("skill", row);
+    for (const row of installs)
+      if (row.userId) await move("install", { ...row, userId: row.userId });
+    for (const row of servers) {
+      const own = personalItem(row);
+      if (own) await move("mcpServer", own);
+    }
+    for (const row of skills) if (row.userId) await move("skill", { ...row, userId: row.userId });
   });
 }
 
@@ -347,13 +391,4 @@ export async function serverAvailability(
     select: { spaceId: true },
   });
   return spaceAvailability({ ...server, availableIn });
-}
-
-/** A server's new secret goes where every space it is available in can read it. */
-export async function serverSecretSpace(
-  tx: Prisma.TransactionClient,
-  server: { id: string; spaceId: string; allSpaces: boolean },
-): Promise<string | null> {
-  const { allSpaces, spaceIds } = await serverAvailability(tx, server);
-  return allSpaces || spaceIds.length > 1 ? null : server.spaceId;
 }

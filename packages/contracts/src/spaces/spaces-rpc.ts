@@ -1,6 +1,7 @@
 import { oc } from "@orpc/contract";
 import * as z from "zod";
 import { Id } from "../ids.js";
+import { organizationVaultRpc } from "../integrations/organization-vault.js";
 import { groupId } from "../rpc/inputs.js";
 import { SpaceSettingSchema } from "../settings-scope.js";
 import { CreateGroupInput, GroupDetailSchema, GroupSchema, UpdateGroupInput } from "./groups.js";
@@ -17,13 +18,16 @@ import {
   SpaceNavigationSchema,
   SpaceSchema,
 } from "./space.js";
+import { SpacePolicySchema, SpacePolicyViewSchema } from "./space-policy.js";
 
 const spaceName = z.string().trim().min(1).max(60);
 const organizationName = spaceName;
 
 export const spacesRpc = {
   spaces: {
-    list: oc.output(SpaceNavigationSchema),
+    list: oc
+      .input(z.object({ avatarFiles: z.boolean().optional() }).optional())
+      .output(SpaceNavigationSchema),
     create: oc.input(z.object({ name: spaceName })).output(SpaceSchema),
     rename: oc
       .input(z.object({ spaceId: Id, name: spaceName }))
@@ -65,6 +69,7 @@ export const spacesRpc = {
     },
   },
   organizations: {
+    vault: organizationVaultRpc,
     list: oc.output(OrganizationListSchema),
     create: oc
       .input(z.object({ name: organizationName }))
@@ -123,5 +128,11 @@ export const spacesRpc = {
     setOverride: oc
       .input(z.object({ setting: SpaceSettingSchema, enabled: z.boolean() }))
       .output(z.array(SpaceSettingSchema)),
+  },
+  /** Limits the bound Space's owners set for everyone in it. Anyone in the Space reads them. */
+  spacePolicy: {
+    get: oc.output(SpacePolicyViewSchema),
+    /** Owner only. Replaces the whole policy. */
+    save: oc.input(SpacePolicySchema).output(SpacePolicyViewSchema),
   },
 };

@@ -11,6 +11,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 
 const api = vi.hoisted(() => ({ list: vi.fn(), create: vi.fn(), get: vi.fn() }));
+const organization = vi.hoisted(() => ({ id: "org-1", role: "member" }));
 const memoryApi = vi.hoisted(() => ({
   list: vi.fn(async () => []),
   remove: vi.fn(),
@@ -43,10 +44,6 @@ vi.mock("../../lib/query/rpc", () => {
   };
 });
 vi.mock("../../lib/pages/artifact-open", () => ({ downloadArtifactBytes: vi.fn() }));
-vi.mock("@lingui/react/macro", () => {
-  const t = (parts: TemplateStringsArray, ...values: unknown[]) => String.raw(parts, ...values);
-  return { useLingui: () => ({ t }), Trans: ({ children }: { children: ReactNode }) => children };
-});
 vi.mock("@rakazo/ui-web", () => {
   const Container = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
   return {
@@ -57,6 +54,20 @@ vi.mock("@rakazo/ui-web", () => {
       variant: _variant,
       ...props
     }: ComponentProps<"h3"> & { variant?: string }) => <h3 {...props} />,
+    Field: Container,
+    FieldLabel: ({ htmlFor, children }: ComponentProps<"label">) => (
+      <label htmlFor={htmlFor}>{children}</label>
+    ),
+    Checkbox: ({
+      onCheckedChange,
+      ...props
+    }: ComponentProps<"input"> & { onCheckedChange: (checked: boolean) => void }) => (
+      <input
+        {...props}
+        type="checkbox"
+        onChange={(event) => onCheckedChange(event.target.checked)}
+      />
+    ),
     Textarea: (props: ComponentProps<"textarea">) => <textarea {...props} />,
     Input: (props: ComponentProps<"input">) => <input {...props} />,
     Skeleton: Container,
@@ -70,6 +81,14 @@ vi.mock("@rakazo/ui-web", () => {
 
 import { downloadArtifactBytes } from "../../lib/pages/artifact-open";
 import { spaceQueries } from "../../lib/query/query";
+
+vi.mock("../../lib/spaces/organizations", () => ({
+  useOrganizations: () => ({
+    organizations: [organization],
+    activeOrganizationId: organization.id,
+  }),
+}));
+
 import { AgentSkills, KnowledgeSection } from "./KnowledgeSection";
 
 const newClient = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -227,6 +246,38 @@ it("disables skill rows while a completed save is refreshing the catalog", async
     });
     container.remove();
     vi.unstubAllGlobals();
+  }
+});
+
+it("submits the chosen shared scope after losing management permission", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  organization.role = "admin";
+  api.list.mockResolvedValue([]);
+  api.create.mockRejectedValue(new ORPCError("FORBIDDEN"));
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  const button = (name: string) =>
+    [...container.querySelectorAll("button")].find((entry) => entry.textContent === name)!;
+  try {
+    await show(root, <AgentSkills />);
+    await act(async () => button("New skill").click());
+    await act(async () =>
+      container.querySelector<HTMLInputElement>("input[type=checkbox]")!.click(),
+    );
+    organization.role = "member";
+    await show(root, <AgentSkills />);
+    await act(async () => button("Save").click());
+    expect(api.create).toHaveBeenLastCalledWith({
+      content: expect.stringContaining("name: my-skill"),
+      organization: true,
+    });
+    expect(container.textContent).toContain("Could not save skill");
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    vi.unstubAllGlobals();
+    vi.clearAllMocks();
   }
 });
 
@@ -695,5 +746,56 @@ it("says a document changed elsewhere instead of failing the save, and reads the
     expect(memory.button("Save").disabled).toBe(true);
   } finally {
     await memory.cleanup();
+  }
+});
+
+it("lets a member edit their private memory but only read a private bot's memory", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const doc = (id: string, scope: "bot" | "member", path: string) => ({
+    id,
+    scope,
+    botId: "bot-fixture",
+    path,
+    content: `# ${path}`,
+    revision: 1,
+    updatedAt: "",
+  });
+  api.list.mockReset();
+  api.list.mockResolvedValue([]);
+  memoryApi.list.mockImplementation((async (input: { scope: string }) =>
+    input.scope === "member"
+      ? [doc("mine", "member", "notes/mine.md")]
+      : [doc("shared", "bot", "projects/shared.md")]) as never);
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  const buttons = () => [...container.querySelectorAll("button")].map((b) => b.textContent);
+  const open = async (text: string) => {
+    const found = [...container.querySelectorAll("button")].find((b) => b.textContent === text);
+    if (!found) throw new Error(`Missing button: ${text}`);
+    await act(async () => found.click());
+  };
+  try {
+    await show(
+      root,
+      <KnowledgeSection botId="bot-fixture" privateChats canEditBotMemory={false} />,
+    );
+    expect(container.textContent).toContain("Your private memory");
+    expect(container.textContent).toContain("Bot memory");
+    await open("projects/shared.md");
+    expect(container.querySelector("textarea")?.readOnly).toBe(true);
+    expect(buttons()).not.toContain("Save");
+    expect(buttons()).not.toContain("Delete");
+    await open("projects/shared.md");
+    await open("notes/mine.md");
+    expect(container.querySelector("textarea")?.readOnly).toBe(false);
+    expect(buttons()).toContain("Save");
+    expect(buttons()).toContain("Delete");
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    memoryApi.list.mockReset();
+    memoryApi.list.mockResolvedValue([]);
+    vi.unstubAllGlobals();
   }
 });

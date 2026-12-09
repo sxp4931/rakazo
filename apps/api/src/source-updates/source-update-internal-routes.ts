@@ -11,7 +11,7 @@ const ModelRequest = z.object({
   prompt: z.string().min(1).max(400_000),
 });
 
-export interface SourceUpdateInternalHandlers {
+interface SourceUpdateInternalHandlers {
   complete(task: SourceUpdateModelTask, prompt: string): Promise<SourceUpdateModelReply>;
   changed(): Promise<void>;
 }

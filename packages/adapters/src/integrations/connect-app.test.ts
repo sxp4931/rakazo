@@ -4,7 +4,9 @@ import type * as db from "@rakazo/db";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { connectApp } from "./connect-app.js";
 
-const stored = vi.hoisted(() => [] as { blocks: MessageBlock[]; clientNonce: string }[]);
+const stored = vi.hoisted(
+  () => [] as { blocks: MessageBlock[]; clientNonce: string; runId: string }[],
+);
 vi.mock("@rakazo/db", async (original) => ({
   ...(await original<typeof db>()),
   createThreadMessageInTransaction: vi.fn(async (_tx, input) => {
@@ -23,9 +25,12 @@ const entry: ConnectionCatalogItem = {
 };
 function fixture(items = [entry]) {
   const tx = {
+    spacePolicy: { findUnique: async () => null },
     $executeRaw: vi.fn(),
     message: {
-      findMany: vi.fn(async () => stored),
+      findMany: vi.fn(async ({ where }: { where: { runId: string } }) =>
+        stored.filter((message) => message.runId === where.runId),
+      ),
       findFirst: vi.fn(
         async ({ where }: { where: { clientNonce: string } }) =>
           stored.find((message) => message.clientNonce === where.clientNonce) ?? null,
@@ -33,7 +38,10 @@ function fixture(items = [entry]) {
     },
   };
   const deps = {
-    prisma: { $transaction: vi.fn(async (fn) => fn(tx)) },
+    prisma: {
+      spacePolicy: { findUnique: async () => null },
+      $transaction: vi.fn(async (fn) => fn(tx)),
+    },
     events: { notify: vi.fn() },
   } as unknown as Parameters<typeof connectApp>[0];
   const catalog = vi.fn(async () => items);
@@ -118,6 +126,20 @@ describe("connect_app execution", () => {
     await f.call();
     await f.call("gmail", "another-effect");
     expect(stored).toHaveLength(1);
+  });
+
+  it("shows a new card for a later request by the same member and bot", async () => {
+    const f = fixture();
+    await f.call();
+    await connectApp(
+      f.deps,
+      f.providers,
+      f.context,
+      { ...f.target, id: "later-run" },
+      "Gmail",
+      "other-effect",
+    );
+    expect(stored.map((message) => message.runId)).toEqual(["run", "later-run"]);
   });
 });
 

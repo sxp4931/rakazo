@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -107,6 +107,21 @@ describe("official source updates", () => {
     expect(bundles[0]).toMatch(/\.bundle$/);
     await git(fixture.repo, ["bundle", "verify", path.join(fixture.backupDir, bundles[0]!)]);
 
+    // `bundle verify` also accepts a shallow bundle, so prove a blank repository gets full history.
+    const restore = path.join(path.dirname(fixture.repo), "restore");
+    await git(path.dirname(fixture.repo), ["init", restore]);
+    await git(restore, [
+      "fetch",
+      "--no-tags",
+      "--",
+      path.join(fixture.backupDir, bundles[0]!),
+      "HEAD",
+    ]);
+    expect((await git(restore, ["rev-parse", "FETCH_HEAD"])).trim()).toBe(fixture.localHead);
+    expect((await git(restore, ["rev-list", "--count", "FETCH_HEAD"])).trim()).toBe(
+      (await git(fixture.repo, ["rev-list", "--count", fixture.localHead])).trim(),
+    );
+
     const restartedUpdater = createSourceUpdater(fixture.config({ run: commandRunner() }));
     await restartedUpdater.loadState();
     expect(restartedUpdater.state().lastRun?.ok).toBe(true);
@@ -146,6 +161,271 @@ describe("official source updates", () => {
     expect(preview.status, preview.reason ?? "").toBe("conflict");
     expect(preview.conflictingPaths).toContain("README.md");
     expect((await git(fixture.repo, ["rev-parse", "HEAD"])).trim()).toBe(fixture.localHead);
+    // A conflict is still a verified comparison, so the digest describes it.
+    expect(updater.state().digest).toMatchObject({
+      headCommit: fixture.upstreamHead,
+      pendingCount: 1,
+    });
+  });
+
+  it.each([
+    ["exit 128", 128],
+    ["no exit code", null],
+  ])("fails closed when ancestry cannot be read (%s)", async (_label, exitCode) => {
+    const fixture = await makeFixture();
+    const baseRunner = commandRunner();
+    const run: SourceUpdateCommandRunner = async (command, args, options) => {
+      if (
+        command === "git" &&
+        args[0] === "merge-base" &&
+        args[1] !== "--is-ancestor" &&
+        options.cwd.includes("rakazo-source-update-")
+      ) {
+        return {
+          ok: false,
+          exitCode,
+          stdout: "",
+          output: "fatal: unable to read history\nREADME.md\nlocal.txt",
+        };
+      }
+      return baseRunner(command, args, options);
+    };
+    const updater = createSourceUpdater(fixture.config({ run }));
+
+    const preview = await updater.check();
+    expect(preview.status).toBe("unavailable");
+    expect(preview.reason).toMatch(/source history could not be read/i);
+    expect(preview.reason).toMatch(/merge-base/);
+    expect(preview.reason).not.toMatch(/no common commit/i);
+    expect(preview.reason).not.toContain("README.md");
+    expect(preview.reason).not.toContain("local.txt");
+
+    const applied = await updater.apply({
+      currentCommit: fixture.localHead,
+      targetCommit: fixture.upstreamHead,
+    });
+    expect(applied.ok).toBe(false);
+    expect(applied.error).toMatch(/source history could not be read/i);
+    expect((await git(fixture.repo, ["rev-parse", "HEAD"])).trim()).toBe(fixture.localHead);
+    await expect(readdir(fixture.backupDir)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("fails closed when an ancestor check cannot be read", async () => {
+    const fixture = await makeFixture();
+    const baseRunner = commandRunner();
+    const run: SourceUpdateCommandRunner = async (command, args, options) => {
+      if (
+        command === "git" &&
+        args[0] === "merge-base" &&
+        args[1] === "--is-ancestor" &&
+        options.cwd.includes("rakazo-source-update-")
+      ) {
+        return { ok: false, exitCode: 128, stdout: "", output: "fatal: bad object" };
+      }
+      return baseRunner(command, args, options);
+    };
+    const updater = createSourceUpdater(fixture.config({ run }));
+
+    const preview = await updater.check();
+    expect(preview.status).toBe("unavailable");
+    expect(preview.reason).toMatch(/source history could not be read/i);
+    expect(preview.reason).toMatch(/--is-ancestor/);
+    expect((await git(fixture.repo, ["rev-parse", "HEAD"])).trim()).toBe(fixture.localHead);
+  });
+
+  it("refuses genuinely unrelated histories without changing the live checkout", async () => {
+    const fixture = await makeFixture();
+    await git(fixture.repo, ["checkout", "--orphan", "unrelated"]);
+    await git(fixture.repo, ["add", "-A"]);
+    await git(fixture.repo, ["commit", "-m", "unrelated local"]);
+    const localHead = (await git(fixture.repo, ["rev-parse", "HEAD"])).trim();
+    const updater = createSourceUpdater(fixture.config({ run: commandRunner() }));
+
+    const preview = await updater.check();
+    expect(preview.status).toBe("unavailable");
+    expect(preview.reason).toMatch(/no common commit/i);
+    expect(preview.reason).not.toMatch(/shallow|unshallow/i);
+
+    const applied = await updater.apply({
+      currentCommit: localHead,
+      targetCommit: fixture.upstreamHead,
+    });
+    expect(applied.ok).toBe(false);
+    expect(applied.error).toMatch(/no common commit/i);
+    expect((await git(fixture.repo, ["rev-parse", "HEAD"])).trim()).toBe(localHead);
+    await expect(readdir(fixture.backupDir)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("asks for full history when a shallow checkout hides the common base", async () => {
+    const fixture = await makeFixture();
+    await makeShallow(fixture.repo, 1);
+    expect((await git(fixture.repo, ["rev-parse", "--is-shallow-repository"])).trim()).toBe("true");
+    const baseRunner = commandRunner();
+    const gitCalls: Array<{ args: string[]; cwd: string }> = [];
+    const updater = createSourceUpdater(
+      fixture.config({
+        run: (command, args, options) => {
+          if (command === "git") gitCalls.push({ args, cwd: options.cwd });
+          return baseRunner(command, args, options);
+        },
+      }),
+    );
+
+    const preview = await updater.check();
+    expect(preview.status).toBe("unavailable");
+    expect(preview.reason).toMatch(/shallow history/i);
+    expect(preview.reason).toMatch(/fetch --unshallow/);
+    expect(preview.reason).not.toMatch(/no common commit/i);
+    expect(gitCalls.some((call) => call.cwd === fixture.repo && call.args[0] === "fetch")).toBe(
+      false,
+    );
+    expect((await git(fixture.repo, ["rev-parse", "HEAD"])).trim()).toBe(fixture.localHead);
+
+    const applied = await updater.apply({
+      currentCommit: fixture.localHead,
+      targetCommit: fixture.upstreamHead,
+    });
+    expect(applied.ok).toBe(false);
+    expect(applied.error).toMatch(/shallow history/i);
+    expect((await git(fixture.repo, ["rev-parse", "HEAD"])).trim()).toBe(fixture.localHead);
+    await expect(readdir(fixture.backupDir)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("blocks a shallow checkout after a verified comparison but keeps its digest", async () => {
+    const fixture = await makeFixture();
+    await makeShallow(fixture.repo, 2);
+    expect((await git(fixture.repo, ["rev-parse", "--is-shallow-repository"])).trim()).toBe("true");
+    const baseRunner = commandRunner();
+    const commands: SourceUpdateCommand[] = [];
+    const updater = createSourceUpdater(
+      fixture.config({
+        run: (command, args, options) => {
+          commands.push(command);
+          return baseRunner(command, args, options);
+        },
+      }),
+    );
+
+    const preview = await updater.check();
+    expect(preview.status).toBe("unavailable");
+    expect(preview.reason).toMatch(/shallow history/i);
+    expect(preview.reason).toMatch(/backup/i);
+    expect(preview.reason).toMatch(/origin/i);
+    expect(preview.reason).toMatch(/service account/i);
+    expect(preview.reason).not.toMatch(/unrelated|no common commit/i);
+    expect(preview.currentCommit).toBe(fixture.localHead);
+    expect(preview.targetCommit).toBe(fixture.upstreamHead);
+    expect(preview.commitCount).toBe(1);
+    expect(preview.changedFiles).toContain("upstream.txt");
+    expect(updater.state().digest).toMatchObject({
+      headCommit: fixture.upstreamHead,
+      pendingCount: 1,
+    });
+    expect((await git(fixture.repo, ["rev-parse", "HEAD"])).trim()).toBe(fixture.localHead);
+    expect((await git(fixture.repo, ["rev-parse", "--is-shallow-repository"])).trim()).toBe("true");
+
+    commands.length = 0;
+    const applied = await updater.apply({
+      currentCommit: fixture.localHead,
+      targetCommit: fixture.upstreamHead,
+    });
+    expect(applied.ok).toBe(false);
+    expect(applied.error).toMatch(/shallow history/i);
+    expect(commands).not.toContain("pnpm");
+    expect((await git(fixture.repo, ["rev-parse", "HEAD"])).trim()).toBe(fixture.localHead);
+    await expect(readdir(fixture.backupDir)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it.each([
+    { label: "fails", exitCode: 128, stdout: "" },
+    { label: "is malformed", exitCode: 0, stdout: "sometimes\n" },
+  ])("fails closed when the shallow probe $label", async ({ exitCode, stdout }) => {
+    const fixture = await makeFixture();
+    const baseRunner = commandRunner();
+    const run: SourceUpdateCommandRunner = async (command, args, options) => {
+      if (
+        command === "git" &&
+        args[0] === "rev-parse" &&
+        args[1] === "--is-shallow-repository" &&
+        options.cwd === fixture.repo
+      ) {
+        return exitCode === 0
+          ? { ok: true, exitCode, stdout, output: stdout }
+          : { ok: false, exitCode, stdout: "", output: "fatal: unreadable\nREADME.md" };
+      }
+      return baseRunner(command, args, options);
+    };
+    const updater = createSourceUpdater(fixture.config({ run }));
+
+    const preview = await updater.check();
+    expect(preview.status).toBe("unavailable");
+    expect(preview.reason).toMatch(/history depth|source history could not be read/i);
+    expect(preview.reason).not.toContain("README.md");
+    expect(preview.targetCommit).toBe(fixture.upstreamHead);
+    expect((await git(fixture.repo, ["rev-parse", "HEAD"])).trim()).toBe(fixture.localHead);
+
+    const applied = await updater.apply({
+      currentCommit: fixture.localHead,
+      targetCommit: fixture.upstreamHead,
+    });
+    expect(applied.ok).toBe(false);
+    expect((await git(fixture.repo, ["rev-parse", "HEAD"])).trim()).toBe(fixture.localHead);
+  });
+
+  it("retries a blocked shallow scheduled update after full history is fetched", async () => {
+    const fixture = await makeFixture();
+    const full = await makeShallow(fixture.repo, 2);
+    let time = new Date("2030-01-01T12:00:00.000Z");
+    const updater = createSourceUpdater({
+      ...fixture.config({ run: commandRunner() }),
+      now: () => time,
+    });
+    await updater.setSchedule({ enabled: true, time: "06:00", timeZone: "UTC" });
+
+    time = new Date("2030-01-02T06:01:00.000Z");
+    await updater.runDueSchedule();
+    await updater.idle();
+    expect(updater.state().lastRun).toBeNull();
+    expect(updater.state().lastScheduled).toMatchObject({ outcome: "blocked" });
+    expect(updater.state().lastScheduled?.reason).toMatch(/shallow history/i);
+    expect((await git(fixture.repo, ["rev-parse", "HEAD"])).trim()).toBe(fixture.localHead);
+    await expect(readdir(fixture.backupDir)).rejects.toMatchObject({ code: "ENOENT" });
+
+    await git(fixture.repo, ["fetch", "--no-tags", "--unshallow", full]);
+    expect((await git(fixture.repo, ["rev-parse", "--is-shallow-repository"])).trim()).toBe(
+      "false",
+    );
+    time = new Date("2030-01-03T06:01:00.000Z");
+    await updater.runDueSchedule();
+    await updater.idle();
+    expect(updater.state()).toMatchObject({
+      lastRun: {
+        ok: true,
+        trigger: "scheduled",
+        currentCommit: fixture.localHead,
+        targetCommit: fixture.upstreamHead,
+      },
+      lastScheduled: { outcome: "updated" },
+    });
+    await git(fixture.repo, ["merge-base", "--is-ancestor", fixture.upstreamHead, "HEAD"]);
+    expect(await readFile(path.join(fixture.repo, "upstream.txt"), "utf8")).toBe("official\n");
+  });
+
+  it("keeps an up-to-date shallow checkout up to date without a backup", async () => {
+    const fixture = await makeFixture();
+    await git(fixture.repo, ["fetch", "--no-tags", "--", fixture.official, "refs/heads/main"]);
+    await git(fixture.repo, ["reset", "--hard", fixture.upstreamHead]);
+    await makeShallow(fixture.repo, 1);
+    const updater = createSourceUpdater(fixture.config({ run: commandRunner() }));
+
+    const preview = await updater.check();
+    expect(preview).toMatchObject({
+      status: "up-to-date",
+      currentCommit: fixture.upstreamHead,
+      targetCommit: fixture.upstreamHead,
+    });
+    expect(updater.state().digest?.pendingCount).toBe(0);
+    expect((await git(fixture.repo, ["rev-parse", "--is-shallow-repository"])).trim()).toBe("true");
   });
 
   it("installs the reviewed fork resolution and preserves the fork's exact history", async () => {
@@ -305,6 +585,77 @@ describe("official source updates", () => {
     expect((await git(fixture.repo, ["rev-parse", "HEAD"])).trim()).toBe(fixture.localHead);
   });
 
+  it.each([
+    { phase: "before", call: 2, stage: null },
+    { phase: "after", call: 3, stage: "rolled-back" },
+  ])("reports an unreadable checkout $phase activation", async ({ phase, call, stage }) => {
+    const fixture = await makeFixture();
+    const baseRunner = commandRunner();
+    let liveStatuses = 0;
+    const run: SourceUpdateCommandRunner = async (command, args, options) => {
+      if (command === "git" && args[0] === "status" && options.cwd === fixture.repo) {
+        liveStatuses += 1;
+        if (liveStatuses === call) {
+          return {
+            ok: false,
+            exitCode: 128,
+            stdout: "",
+            output: "fatal: unable to read index",
+          };
+        }
+      }
+      return baseRunner(command, args, options);
+    };
+    const updater = createSourceUpdater(fixture.config({ run }));
+
+    const applied = await updater.apply({
+      currentCommit: fixture.localHead,
+      targetCommit: fixture.upstreamHead,
+    });
+    expect(applied.ok).toBe(false);
+    expect(applied.error).toMatch(new RegExp(`could not be read ${phase} activation`, "i"));
+    expect(applied.error).not.toMatch(/changed during the candidate build/i);
+    expect((await git(fixture.repo, ["rev-parse", "HEAD"])).trim()).toBe(fixture.localHead);
+    if (stage) {
+      expect(applied.stage).toBe(stage);
+      expect(applied.recovery).toMatch(/previous version was restored/i);
+    }
+  });
+
+  it("separates an unreadable checkout index from real local changes", async () => {
+    const fixture = await makeFixture();
+    const baseRunner = commandRunner();
+    let failIndex = true;
+    const run: SourceUpdateCommandRunner = async (command, args, options) => {
+      if (failIndex && command === "git" && args[0] === "status" && options.cwd === fixture.repo) {
+        return {
+          ok: false,
+          exitCode: 128,
+          stdout: "",
+          output: "fatal: unable to read index\nREADME.md\nlocal.txt",
+        };
+      }
+      return baseRunner(command, args, options);
+    };
+    const updater = createSourceUpdater(fixture.config({ run }));
+
+    const unreadable = await updater.check();
+    expect(unreadable.status).toBe("unavailable");
+    expect(unreadable.reason).toMatch(/could not be read/i);
+    expect(unreadable.reason).toMatch(/Git index/i);
+    expect(unreadable.reason).not.toContain("README.md");
+    expect(unreadable.changedPaths).toEqual([]);
+
+    failIndex = false;
+    expect((await updater.check()).status).toBe("available");
+    expect(updater.state().digest).not.toBeNull();
+    await writeFile(path.join(fixture.repo, "local-edit.txt"), "mine\n");
+    const dirty = await updater.check();
+    expect(dirty.status).toBe("dirty");
+    expect(dirty.changedPaths).toContain("local-edit.txt");
+    expect(dirty.reason).toMatch(/Commit or move these local changes first/);
+    expect(updater.state().digest).toBeNull();
+  });
   it("preserves an ignored runtime file created during the candidate build", async () => {
     const fixture = await makeFixture({ upstreamPath: ".state/preferences.json" });
     await ignorePath(fixture.repo, ".state/");
@@ -600,6 +951,77 @@ describe("official source updates", () => {
     expect(updater.state().digest?.pendingCount).toBe(0);
   });
 
+  it("publishes the digest only for a verified comparison and restores it afterwards", async () => {
+    const fixture = await makeFixture();
+    const baseRunner = commandRunner();
+    let failComparison = false;
+    const run: SourceUpdateCommandRunner = async (command, args, options) => {
+      if (
+        failComparison &&
+        command === "git" &&
+        args[0] === "merge-base" &&
+        args[1] !== "--is-ancestor" &&
+        options.cwd.includes("rakazo-source-update-")
+      ) {
+        return { ok: false, exitCode: 128, stdout: "", output: "fatal: bad object" };
+      }
+      return baseRunner(command, args, options);
+    };
+    const updater = createSourceUpdater(fixture.config({ run }));
+    expect((await updater.check()).status).toBe("available");
+    expect(updater.state().digest).toMatchObject({
+      headCommit: fixture.upstreamHead,
+      pendingCount: 1,
+    });
+    expect(JSON.parse(await readFile(fixture.statePath, "utf8")).digest.pendingCount).toBe(1);
+
+    failComparison = true;
+    const failed = await updater.check();
+    expect(failed.status).toBe("unavailable");
+    expect(updater.state().digest).toBeNull();
+    expect(JSON.parse(await readFile(fixture.statePath, "utf8")).digest).toBeNull();
+
+    failComparison = false;
+    expect((await updater.check()).status).toBe("available");
+    expect(updater.state().digest?.pendingCount).toBe(1);
+
+    await git(fixture.repo, ["fetch", "--no-tags", "--", fixture.official, "refs/heads/main"]);
+    await git(fixture.repo, ["reset", "--hard", fixture.upstreamHead]);
+    const current = await updater.check();
+    expect(current.status).toBe("up-to-date");
+    expect(updater.state().digest).toMatchObject({
+      headCommit: fixture.upstreamHead,
+      pendingCount: 0,
+    });
+  });
+
+  it("clears a verified digest when the merge check fails", async () => {
+    const fixture = await makeFixture({ conflict: true });
+    const baseRunner = commandRunner();
+    let failMergeTree = false;
+    const run: SourceUpdateCommandRunner = async (command, args, options) => {
+      if (
+        failMergeTree &&
+        command === "git" &&
+        args[0] === "merge-tree" &&
+        options.cwd.includes("rakazo-source-update-")
+      ) {
+        return { ok: false, exitCode: 128, stdout: "", output: "fatal: bad tree" };
+      }
+      return baseRunner(command, args, options);
+    };
+    const updater = createSourceUpdater(fixture.config({ run }));
+    expect((await updater.check()).status).toBe("conflict");
+    expect(updater.state().digest?.pendingCount).toBe(1);
+
+    failMergeTree = true;
+    const failed = await updater.check();
+    expect(failed.status).toBe("unavailable");
+    expect(failed.reason).toMatch(/merge safely/i);
+    expect(updater.state().digest).toBeNull();
+    expect(JSON.parse(await readFile(fixture.statePath, "utf8")).digest).toBeNull();
+  });
+
   it("installs on its own once the daily time arrives, and only once", async () => {
     const fixture = await makeFixture();
     let time = new Date("2030-01-01T12:00:00.000Z");
@@ -770,6 +1192,17 @@ async function makeFixture(
       };
     },
   };
+}
+
+/** Replaces the live checkout with a shallow clone and returns the untouched full checkout. */
+async function makeShallow(repo: string, depth: number) {
+  const full = `${repo}-full`;
+  await rename(repo, full);
+  await git(path.dirname(repo), ["clone", "--depth", String(depth), `file://${full}`, repo]);
+  await git(repo, ["config", "user.name", "Fixture"]);
+  await git(repo, ["config", "user.email", "fixture@example.invalid"]);
+  await git(repo, ["remote", "set-url", "origin", "https://example.invalid/fork/rakazo.git"]);
+  return full;
 }
 
 function commandRunner(afterPnpm?: (args: string[], cwd: string) => void | Promise<void>) {

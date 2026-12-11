@@ -144,6 +144,66 @@ Restore a backup: `runuser -u postgres -- pg_restore -d rakazo --clean
 /var/backups/rakazo/<stamp>/rakazo.pg_dump`, untar `homes.tgz` over
 `/opt/rakazo`, then `sudo systemctl restart rakazo-api rakazo-worker`.
 
+### Git in the live checkout
+
+`/opt/rakazo` and its `.git` belong to the `rakazo` service account. Run every
+Git command there as `rakazo`, never as root, including read-only checks: a root
+`git status` can refresh and rewrite `.git/index` as root, after which the
+updater cannot read it. Use `sudo rakazo-update` for routine updates; never
+replace its Git step with `sudo git ...` in `/opt/rakazo`. Disable optional
+locks for reads to avoid an unnecessary index refresh:
+
+```bash
+sudo -u rakazo -H test -r /opt/rakazo/.git/index
+sudo -u rakazo -H env GIT_OPTIONAL_LOCKS=0 git -C /opt/rakazo status --porcelain --untracked-files=no
+sudo -u rakazo -H env GIT_OPTIONAL_LOCKS=0 git -C /opt/rakazo rev-parse --is-shallow-repository
+```
+
+The first command must succeed, and `status` must print no tracked changes.
+If the last command prints `true`, the checkout is shallow. Settings may still
+show pending commits, but installation requires full history. A Git bundle
+from a shallow checkout can pass verification and still fail to restore into
+an empty repository. Repeat these checks before and after every deployment.
+
+Do not fetch, reset, gc, repair, or otherwise mutate the live checkout during a
+routine check. If the index is unreadable, stop updates and fix only that path's
+ownership or mode during an approved idle maintenance window with no updater or
+Git command running. Never use recursive `chmod` or `chown` in the checkout or
+its `.git`, and never delete or recreate the checkout to repair it.
+
+Complete shallow history only during approved idle maintenance. Set
+`APPROVED_FORK` to the independently verified, credential-free fork URL.
+With shell tracing off, compare it to `origin` before fetching. Stop on any
+error, then repeat the checks above before deploying.
+
+```bash
+test -n "$APPROVED_FORK" &&
+  test "$(sudo -u rakazo -H git -C /opt/rakazo remote get-url origin)" = "$APPROVED_FORK" &&
+  sudo -u rakazo -H git -C /opt/rakazo fetch --unshallow --no-tags --no-write-fetch-head -- "$APPROVED_FORK" refs/heads/main
+```
+
+### Optional fork sync
+
+Merges made from Settings stay on the laptop unless fork sync is configured. To
+enable it, point `origin` at the approved fork, give the `rakazo` service account
+Git read and push access to the branch, and set
+`RAKAZO_SOURCE_UPDATE_FORK_BRANCH=main` in `/etc/rakazo/env`. Keep any credential
+out of the checkout, remote URLs, logs, and reports. Restart
+`rakazo-source-updater` only while the updater and Git are idle and the operator
+authorizes it. Verify the updater and API are healthy. After a successful
+installation, confirm the remote branch equals the deployed commit:
+
+```bash
+curl -fsS http://127.0.0.1:7093/health
+curl -fsS http://127.0.0.1:3100/health
+sudo -u rakazo -H env GIT_OPTIONAL_LOCKS=0 git -C /opt/rakazo rev-parse HEAD
+sudo -u rakazo -H env GIT_OPTIONAL_LOCKS=0 git -C /opt/rakazo ls-remote origin refs/heads/main
+```
+
+The updater pushes only after the new version passes its health check. A
+failed push does not undo the deployment. Check the recovery message before
+retrying a sync, and never force-push over new work on the fork.
+
 Configuration lives in `/etc/rakazo/env` (root-owned, `rakazo`-readable,
 0600-class secrets generated at first boot). Edit + restart the three units.
 

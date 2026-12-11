@@ -627,6 +627,7 @@ describe("team chat engagement judge", () => {
           reasoningTokens: null,
           totalTokens: null,
           costUsd: null,
+          allowanceUsd: null,
           costSource: null,
           pricingVersion: null,
           usageSource: null,

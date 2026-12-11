@@ -12,6 +12,9 @@ export interface NotificationMessage {
   body: string;
   botId: string;
   threadId: string;
+  /** Saved message whose preview this notification shows, when there is one. */
+  messageId?: string;
+  /** The routine whose alert this is, so a tap opens the routine. */
   routineId?: string;
   /** The finished run, so a device that also polls for finished work does not alert twice. */
   runId?: string;

@@ -1,7 +1,6 @@
 {
   "apps/mobile/lib/memory-entries-view.test.tsx": 1,
   "apps/mobile/lib/profile-edit-dialog.test.tsx": 1,
-  "apps/mobile/lib/routines/routine-detail-status.test.tsx": 1,
   "apps/web/src/components/SourceUpdates.test.tsx": 2,
   "apps/web/src/pages/RoutineHealth.test.tsx": 1
 }

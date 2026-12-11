@@ -36,6 +36,7 @@ import type {
   PhoneCallService,
   PiOAuthLogins,
   PlanLimitsReader,
+  PluginMarketplace,
   PluginRepoFetcher,
   PluginTextReader,
   ProtectedBrowserLauncher,
@@ -118,6 +119,7 @@ export interface RouterDeps {
   paymentWallet?: PaymentWalletProvider | null;
   /** The computers people paired, never this server's own screen; absent when none can be. */
   userDevices?: Pick<UserDeviceGateway, "pairedSince">;
+  browserEgressEnabled?: boolean;
   prisma: PrismaClient;
   events: ThreadEvents;
   boardEvents: BoardEvents;
@@ -169,6 +171,7 @@ export interface RouterDeps {
   connectors: ConnectorRegistry;
   remoteConnectors?: RemoteConnectorDependencies;
   pluginRepoFetcher?: PluginRepoFetcher;
+  pluginMarketplace?: PluginMarketplace;
   pluginMarketplaceRead?: PluginTextReader;
   artifacts: ArtifactStore;
   dataDir: string;
@@ -182,6 +185,8 @@ export interface RouterDeps {
     addresses: Record<string, string>;
     resolveAddresses?: (signal?: AbortSignal) => Promise<Record<string, string>>;
     openSignup: boolean;
+    /** The bot this server answers workspace channels as, without a workspace installation. */
+    channelBot?: { botId: string; carries: (provider: string) => boolean };
   };
   /** Present only when the deployment bills; self-hosted installs leave it unset. */
   billing?: BillingService;
@@ -220,12 +225,17 @@ export interface RouterDeps {
     invitationRecipientKey: string;
     sandboxProvider: string;
     gitSha?: string;
+    updaterUrl?: string;
+    updaterToken?: string;
     integrationsCatalogUrl?: string;
+    pluginShareCardsUrl?: string;
     mcpAllowPrivateEndpoint?: boolean;
     desktopHostChoiceEnabled?: boolean;
     computerSettingsEnabled?: boolean;
     /** The apps this deployment registered with computer providers, so accounts sign in to them. */
     computerSignInClients?: ComputerSignInClient[];
+    /** Derived key for sealing short-lived OAuth device-flow sessions across replicas. */
+    deviceFlowKey?: string;
     /** Signs computer sign-in state, so only the person who started one can finish it. */
     computerSignInKey?: string;
     mcpStdioEnabled?: boolean;
@@ -306,7 +316,10 @@ export function routerEnv(env: AppEnv): RouterDeps["env"] {
       .digest("hex"),
     sandboxProvider: env.sandboxProvider,
     gitSha: env.gitSha,
+    updaterUrl: env.updaterUrl,
+    updaterToken: env.updaterToken,
     integrationsCatalogUrl: env.integrationsCatalogUrl,
+    pluginShareCardsUrl: env.pluginShareCardsUrl,
     mcpAllowPrivateEndpoint: env.mcpAllowPrivateEndpoint,
     desktopHostChoiceEnabled: Boolean(env.desktopStackToken),
     computerSettingsEnabled: env.computerSettingsEnabled,
@@ -316,6 +329,7 @@ export function routerEnv(env: AppEnv): RouterDeps["env"] {
     computerSignInKey: createHmac("sha256", env.authSecret)
       .update("computer-sign-in-state")
       .digest("hex"),
+    deviceFlowKey: createHmac("sha256", env.authSecret).update("mcp-device-flow").digest("hex"),
     mcpStdioEnabled: env.mcpStdioEnabled,
     mcpStdioAllowedCommands: env.mcpStdioAllowedCommands,
     sourceUpdatesEnabled: env.sourceUpdatesEnabled,

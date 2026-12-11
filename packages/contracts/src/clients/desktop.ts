@@ -40,6 +40,20 @@ export interface RakazoDesktopOAuthCallback {
   state?: string;
 }
 
+/** A single sign-on attempt the desktop app started: the nonce names it, the challenge rides on its return link. */
+export interface RakazoDesktopSsoAttempt {
+  nonce: string;
+  /** Hash of the verifier the app keeps, which alone can swap the code the return carries. */
+  challenge: string;
+}
+
+/** Where a single sign-in the app started in the browser ended: an app page, `error` included. */
+export interface RakazoDesktopSsoResult {
+  nonce: string;
+  /** Same origin as the page that started the sign-in. */
+  url: string;
+}
+
 /**
  * A per-server MCP sign-in window is named this prefix plus its server id, so
  * the desktop shell can give it that server's own browser session.
@@ -133,6 +147,13 @@ export interface RakazoDesktop {
   badge?: {
     set: (count: number) => Promise<boolean>;
   };
+  /** Absent on older desktop releases. */
+  bots?: {
+    /** True where the page offers Quit and Stop Bots: off on macOS, whose app menu has it. */
+    quitAndStopAvailable: () => Promise<boolean>;
+    /** Stops the bots this app runs, then quits; a failed stop leaves the app open. */
+    quitAndStop: () => Promise<void>;
+  };
   computer?: {
     /** Native main persists host choice through its local capability, never a user session. */
     managesHostChoice?: boolean;
@@ -146,6 +167,8 @@ export interface RakazoDesktop {
     state: () => Promise<RakazoDesktopDevice | null>;
     /** Turning it on asks with a native prompt the page cannot answer. */
     setAllowed: (allowed: boolean) => Promise<RakazoDesktopDevice | null>;
+    /** The native app confirms approved sites before granting the bot a browser route. */
+    setBrowserEgress?: (botId: string, hosts: string[]) => Promise<string | null>;
   };
   /** Absent on older desktop releases, whose menus carry no app commands. */
   menu?: {
@@ -246,6 +269,24 @@ export interface RakazoDesktop {
      * Returns an unsubscribe function.
      */
     onCallback: (listener: (callback: RakazoDesktopOAuthCallback) => void) => () => void;
+  };
+  /**
+   * Single sign-on through the user's browser, where an identity provider's passkey prompt can
+   * complete: the in-app popup cannot serve a passkey for a domain other than Rakazo's own.
+   * Absent on older desktop releases, which sign in through the popup.
+   */
+  sso?: {
+    /**
+     * Starts a sign-in attempt. The app keeps the verifier that answers the challenge, so this page
+     * cannot swap the one-time code the return carries for a session.
+     */
+    prepare: () => Promise<RakazoDesktopSsoAttempt>;
+    /** Opens the provider's sign-in in the default browser for a prepared attempt. The result arrives through `onComplete`. */
+    open: (authorizationUrl: string, nonce: string) => Promise<void>;
+    /** Ends the attempt, so a return that arrives afterwards is ignored. */
+    cancel: (nonce: string) => Promise<void>;
+    /** The browser returned to the app with the finished sign-in. Returns an unsubscribe function. */
+    onComplete: (listener: (result: RakazoDesktopSsoResult) => void) => () => void;
   };
 }
 

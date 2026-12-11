@@ -8,6 +8,7 @@ import type {
   SourceUpdateState,
 } from "@rakazo/contracts";
 import { Button, Input, SectionHeading, Switch } from "@rakazo/ui-web";
+import { Disclosure } from "@rakazo/ui-web/components/ui/disclosure";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useSave, useSpaceQueries } from "../lib/query/query";
@@ -125,10 +126,9 @@ function LastRun({ run }: { run: SourceUpdateRun }) {
       <p>{run.ok ? t`Update complete.` : (run.error ?? t`The update failed.`)}</p>
       {run.recovery ? <p className="mt-1">{run.recovery}</p> : null}
       {run.ok && merged.length > 0 ? (
-        <details className="mt-1">
-          <summary className="cursor-pointer">{mergedCount}</summary>
+        <Disclosure className="mt-1" summary={mergedCount}>
           <PathList paths={merged} />
-        </details>
+        </Disclosure>
       ) : null}
     </div>
   );
@@ -234,10 +234,10 @@ function PastWeek({ digest }: { digest: SourceUpdateDigest }) {
               ))}
             </ul>
           )}
-          <details className="text-muted-foreground">
-            <summary className="cursor-pointer">
-              {digest.pendingCount > 0 ? `${changes}, ${pending}` : changes}
-            </summary>
+          <Disclosure
+            className="text-muted-foreground"
+            summary={digest.pendingCount > 0 ? `${changes}, ${pending}` : changes}
+          >
             <ul className="mt-2 flex list-disc flex-col gap-1 pl-5">
               {digest.commits.map(({ commit, subject, installed }) => (
                 <li key={commit}>
@@ -250,7 +250,7 @@ function PastWeek({ digest }: { digest: SourceUpdateDigest }) {
                 </li>
               ))}
             </ul>
-          </details>
+          </Disclosure>
         </>
       )}
     </div>
@@ -322,10 +322,11 @@ function Preview({ preview }: { preview: SourceUpdatePreview }) {
       )}
 
       {preview.commitCount > 0 || preview.fileCount > 0 ? (
-        <details className="rounded-lg border border-border px-3 py-2">
-          <summary className="cursor-pointer font-medium text-foreground">
-            <Trans>Review changes</Trans>
-          </summary>
+        <Disclosure
+          className="rounded-lg border border-border px-3 py-2"
+          summary={<Trans>Review changes</Trans>}
+          summaryClassName="font-medium text-foreground"
+        >
           <div className="mt-3 flex flex-col gap-3 text-muted-foreground">
             <div>
               <p>{preview.commitCount > 0 ? commitCount : t`No commits`}</p>
@@ -355,7 +356,7 @@ function Preview({ preview }: { preview: SourceUpdatePreview }) {
               </div>
             ) : null}
           </div>
-        </details>
+        </Disclosure>
       ) : null}
     </div>
   );

@@ -20,6 +20,7 @@ import {
   Field,
   FieldError,
   FieldLabel,
+  FormActions,
   Input,
   OptionSelect,
   ToggleGroup,
@@ -266,10 +267,7 @@ export function GeneralSettingsPanels({
               />
               {shownNameError ? <FieldError>{shownNameError}</FieldError> : null}
             </Field>
-            <div className="flex items-center gap-3">
-              <Button type="submit" disabled={namePending || !nameDraft.trim()}>
-                <Trans>Save</Trans>
-              </Button>
+            <FormActions>
               <Button
                 type="button"
                 variant="ghost"
@@ -278,7 +276,10 @@ export function GeneralSettingsPanels({
               >
                 <Trans>Cancel</Trans>
               </Button>
-            </div>
+              <Button type="submit" disabled={namePending || !nameDraft.trim()}>
+                <Trans>Save</Trans>
+              </Button>
+            </FormActions>
           </form>
         ) : (
           <SettingsRow
@@ -667,14 +668,14 @@ function ChangePasswordRow({ email }: { email?: string | null }) {
             />
           </div>
           {error ? <FieldError className="mt-3">{error}</FieldError> : null}
-          <div className="mt-4 flex items-center gap-3">
-            <Button type="submit" disabled={pending || !currentPassword || !newPassword}>
-              {pending ? <Trans>Changing…</Trans> : <Trans>Save</Trans>}
-            </Button>
+          <FormActions className="mt-4">
             <Button type="button" variant="ghost" disabled={pending} onClick={close}>
               <Trans>Cancel</Trans>
             </Button>
-          </div>
+            <Button type="submit" disabled={pending || !currentPassword || !newPassword}>
+              {pending ? <Trans>Changing…</Trans> : <Trans>Save</Trans>}
+            </Button>
+          </FormActions>
         </form>
       ) : null}
     </SettingsRow>

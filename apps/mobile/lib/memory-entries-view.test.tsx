@@ -22,8 +22,18 @@ vi.mock("../lib/api/user-error", () => ({ errorText: () => "Error" }));
 vi.mock("@lingui/react/macro", () => ({ useLingui: () => ({ t: translate }) }));
 vi.mock("react-native", () => {
   const wrap = ({ children }: { children?: ReactNode }) => createElement("div", null, children);
-  return { Alert: { alert: vi.fn() }, Modal: wrap, ScrollView: wrap, Text: wrap, View: wrap };
+  return {
+    Alert: { alert: vi.fn() },
+    Modal: wrap,
+    Platform: { OS: "ios" },
+    ScrollView: wrap,
+    Text: wrap,
+    View: wrap,
+  };
 });
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+}));
 vi.mock("../components/native/native-action-button", () => ({
   NativeActionButton: ({ label, onPress }: { label: string; onPress: () => void }) => (
     <button type="button" onClick={onPress}>

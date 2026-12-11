@@ -11,6 +11,7 @@ import type { CreateAction } from "../../lib/inbox/create-chooser";
 import { createMenuActions, isCreateAction } from "../../lib/inbox/create-chooser";
 import { setInboxHidden, useSplitView } from "../../lib/layout/split-view";
 import { useThemedStyles } from "../../lib/native/native";
+import { WORKSPACE_APP_META } from "../../lib/navigation/workspace-apps";
 import { GlassSurface } from "../native/glass-surface";
 import { NativeSymbol } from "../native/native-symbol";
 import { CREATE_MENU_GAP, createInboxStyles } from "./inbox-styles";
@@ -27,7 +28,6 @@ export function InboxHeader({
   toggleActivityMode,
   runCreateAction,
   columnInsets,
-  title,
   embedded = false,
   workspaceApps = [],
 }: {
@@ -36,7 +36,6 @@ export function InboxHeader({
   toggleActivityMode: () => void;
   runCreateAction: (action: CreateAction) => void;
   columnInsets: { left: number; right: number };
-  title?: ReactNode;
   embedded?: boolean;
   workspaceApps?: readonly WorkspaceAppDescriptor[];
 }) {
@@ -84,8 +83,6 @@ export function InboxHeader({
           </HeaderButton>
         </GlassSurface>
       )}
-      {/* The title gives way to the buttons when the column is narrow. */}
-      {title ? <View style={styles.headerTitle}>{title}</View> : null}
       <View style={styles.headerActions}>
         {workspaceApps.length > 0 ? (
           <GlassSurface
@@ -95,27 +92,11 @@ export function InboxHeader({
           >
             <MenuView
               actions={workspaceApps.map((app) => {
-                const id = app.id as WorkspaceAppId;
-                const title =
-                  id === "mail"
-                    ? t`Mail`
-                    : id === "calendar"
-                      ? t`Calendar`
-                      : id === "board"
-                        ? t`Board`
-                        : t`Collections`;
-                const image =
-                  id === "mail"
-                    ? "envelope"
-                    : id === "calendar"
-                      ? "calendar"
-                      : id === "board"
-                        ? "rectangle.split.3x1"
-                        : "tablecells";
+                const meta = WORKSPACE_APP_META[app.id as WorkspaceAppId];
                 return {
                   id: app.id,
-                  title,
-                  ...(Platform.OS === "ios" ? { image } : {}),
+                  title: meta.label(),
+                  ...(Platform.OS === "ios" ? { image: meta.ios } : {}),
                 };
               })}
               {...(Platform.OS === "android" ? { style: { marginBottom: -CREATE_MENU_GAP } } : {})}

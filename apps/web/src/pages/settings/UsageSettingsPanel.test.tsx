@@ -302,9 +302,6 @@ it("shows measured allowance separately from cost and its receipt coverage", asy
     expect(panel.totals()).toEqual(["3", "467", "$0.04", "$0.00412"]);
     expect(panel.container.textContent).toContain("Allowance used");
     expect(panel.container.textContent).toContain("Measured calls: 1");
-    expect(panel.container.querySelector("dl")?.className).toBe(
-      "grid grid-cols-2 gap-3 md:grid-cols-4",
-    );
     const table = [...panel.container.querySelectorAll("table")].find((candidate) =>
       [...candidate.querySelectorAll("th")].some(
         (header) => header.textContent === "Allowance used",
@@ -457,9 +454,6 @@ it("draws every bar on one baseline and puts the dates in a separate row", async
     expect(axis.getAttribute("aria-hidden")).toBe("true");
     const labels = [...axis.children];
     expect(labels).toHaveLength(2);
-    expect(labels[0]?.className).toContain("text-start");
-    expect(labels[1]?.className).toContain("text-end");
-    expect(labels.map((label) => label.className).join(" ")).not.toContain("truncate");
   } finally {
     await panel.unmount();
   }

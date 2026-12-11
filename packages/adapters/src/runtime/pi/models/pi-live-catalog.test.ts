@@ -74,7 +74,7 @@ describe("live catalog merge and execution", () => {
   });
 
   it("recomputes recommendations for live IDs instead of inheriting a sibling's flag", () => {
-    expect(liveCatalogEntry("openai-codex", "gpt-6.1-sol")?.recommended).toBe(true);
+    expect(liveCatalogEntry("openai-codex", "gpt-6.2-sol")?.recommended).toBe(true);
     expect(liveCatalogEntry("openai-codex", "gpt-future-chat")?.recommended).toBe(false);
   });
 
@@ -300,6 +300,11 @@ describe("live catalog merge and execution", () => {
     "Mistral-7B-Instruct-v0.3",
     "grok-2-vision-1212",
   ])("allows chat id %s", (id) => expect(isChatModelId(id)).toBe(true));
+  it("never synthesizes a live chat catalog entry for a registered decision model", () => {
+    expect(liveCatalogEntry("opencode-go", "jev-1.14")).toBeUndefined();
+    expect(liveCatalogEntry("opencode-go", "gemini-decision-1")).toBeUndefined();
+    expect(liveCatalogEntry("opencode", "jev-1.14")).toBeUndefined();
+  });
 });
 
 describe("provider catalog cache", () => {

@@ -1,6 +1,7 @@
 import { Trans, useLingui } from "@lingui/react/macro";
 import { runStatusLabel } from "@rakazo/i18n/activity";
 import { Switch } from "@rakazo/ui-web";
+import { Field, FieldLabel } from "@rakazo/ui-web/components/ui/field";
 import { useQuery } from "@tanstack/react-query";
 import { useId } from "react";
 import { useSave, useSpaceQueries } from "../lib/query/query";
@@ -63,7 +64,7 @@ export function RoutineHealth({ routineId }: { routineId: string }) {
           <Trans>No successful runs yet</Trans>
         </p>
       )}
-      <label htmlFor={`${fieldId}-delay`} className="flex items-center gap-2">
+      <Field orientation="horizontal">
         <Switch
           id={`${fieldId}-delay`}
           aria-label={t`Delay alerts`}
@@ -71,14 +72,16 @@ export function RoutineHealth({ routineId }: { routineId: string }) {
           disabled={alerts.pending}
           onCheckedChange={(value) => setAlert("delayed", value)}
         />
-        <Trans>Delay alerts</Trans>
-      </label>
+        <FieldLabel htmlFor={`${fieldId}-delay`} className="font-normal">
+          <Trans>Delay alerts</Trans>
+        </FieldLabel>
+      </Field>
       {health.data.delayAlertsEnabled ? (
         <p>
           <Trans>Delay alerts run while the worker is running.</Trans>
         </p>
       ) : null}
-      <label htmlFor={`${fieldId}-failure`} className="flex items-center gap-2">
+      <Field orientation="horizontal">
         <Switch
           id={`${fieldId}-failure`}
           aria-label={t`Failure alerts`}
@@ -86,8 +89,10 @@ export function RoutineHealth({ routineId }: { routineId: string }) {
           disabled={alerts.pending}
           onCheckedChange={(value) => setAlert("failure", value)}
         />
-        <Trans>Failure alerts</Trans>
-      </label>
+        <FieldLabel htmlFor={`${fieldId}-failure`} className="font-normal">
+          <Trans>Failure alerts</Trans>
+        </FieldLabel>
+      </Field>
       {health.data.delayAlertResult === "failed" && delayed ? (
         <p className="text-destructive">
           <Trans>Alert could not be sent</Trans>

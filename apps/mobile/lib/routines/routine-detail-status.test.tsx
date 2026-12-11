@@ -44,9 +44,6 @@ vi.mock("../api/api", () => ({
 }));
 vi.mock("../api/api-server", () => ({ selectSpace: state.selectSpace }));
 vi.mock("../api/session", () => ({ currentSessionGeneration: () => 1 }));
-vi.mock("@lingui/react/macro", () => ({
-  useLingui: () => ({ t: (parts: TemplateStringsArray) => parts.join("") }),
-}));
 vi.mock("../native/native", () => ({ native: {}, useMobileTokens: () => ({}) }));
 vi.mock("./cron", () => ({ cronLabels: () => ({}) }));
 vi.mock("../layout/side-insets", () => ({ useSideInsets: () => ({}) }));
@@ -60,8 +57,10 @@ vi.mock("./routine", () => ({
     "Every day at 9:00 AM",
     ...(routine.webhookEnabled ? ["Webhook"] : []),
   ],
-  routineWebTriggers: (routine: { webhookEnabled?: boolean }) =>
-    routine.webhookEnabled ? [{ key: "webhookEnabled", label: "Webhook" }] : [],
+  routineWebTriggers: (routine: { webhookEnabled?: boolean; messageProvider?: string | null }) => [
+    ...(routine.webhookEnabled ? [{ key: "webhookEnabled", label: "Webhook" }] : []),
+    ...(routine.messageProvider ? [{ key: "messageProvider", label: "Chat" }] : []),
+  ],
 }));
 vi.mock("../../components/settings/settings-group", () => ({
   SettingsGroup: ({ children, footer }: { children?: ReactNode; footer?: string }) =>
@@ -140,16 +139,19 @@ vi.mock("expo-router", () => ({
   },
   useLocalSearchParams: () => state.params,
   useIsFocused: () => true,
-  useFocusEffect: (effect: () => () => void) =>
+  // Screen reads refetch on focus too; only the effect that cleans up on blur is kept.
+  useFocusEffect: (effect: () => (() => void) | undefined) =>
     useEffect(() => {
-      state.blur = effect();
-      return state.blur;
+      const blur = effect();
+      if (blur) state.blur = blur;
+      return blur;
     }, [effect]),
   useRouter: () => ({ push: vi.fn(), back: state.back, replace: vi.fn() }),
 }));
 vi.mock("react-native", () => ({
   ActivityIndicator: () => null,
   Alert: { alert: state.alert },
+  AppState: { currentState: "active", addEventListener: () => ({ remove: vi.fn() }) },
   BackHandler: {
     addEventListener: (_: string, handler: () => boolean) => {
       state.hardwareBack = handler;
@@ -171,6 +173,7 @@ const routine = {
   active: true,
   nextRunAt: "2026-11-05T09:00:00.000Z",
   scheduleDelayed: true,
+  eventFilters: {},
 };
 
 beforeEach(async () => {
@@ -263,6 +266,33 @@ it("adds a webhook, makes the bot's key on save, then saves the trigger", async 
     "bot-1",
     { update: { routineId: "routine-1", webhookEnabled: true } },
     { addsWebhook: true },
+  );
+});
+
+it("confirms before removing a chat app whose message filter would go with it", async () => {
+  const chatted = {
+    ...routine,
+    messageProvider: "slack",
+    eventFilters: { chat: { contains: ["invoice"] } },
+  };
+  state.useBotRoutines.mockReturnValue({ routines: [chatted] });
+  state.saveBotRoutine.mockImplementation(async () => chatted);
+  await press("Edit routine");
+  await press("Remove Chat");
+  expect(container.textContent).toContain("Remove Chat");
+  const [title, , buttons] = state.alert.mock.calls.at(-1) as [
+    string,
+    string,
+    Array<{ text: string; onPress?: () => void }>,
+  ];
+  expect(title).toBe("Remove Chat?");
+  await act(async () => buttons.find((button) => button.text === "Remove")?.onPress?.());
+  expect(container.textContent).not.toContain("Remove Chat");
+  await press("Save");
+  expect(state.saveBotRoutine).toHaveBeenCalledWith(
+    "bot-1",
+    { update: { routineId: "routine-1", messageProvider: null } },
+    { addsWebhook: false },
   );
 });
 

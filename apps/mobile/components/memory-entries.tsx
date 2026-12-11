@@ -5,6 +5,7 @@ import { bestEffort } from "@rakazo/logging/best-effort";
 import { useEffect, useState } from "react";
 import { Alert, Modal, ScrollView, Text, View } from "react-native";
 import { errorText } from "../lib/api/user-error";
+import { useSheetPadding } from "../lib/layout/side-insets";
 import { memoryEntries } from "../lib/memory-entries";
 import { useMobileTokens } from "../lib/native/native";
 import { refreshRpcQueries, rpcQuery, useSave } from "../lib/query/query";
@@ -37,6 +38,7 @@ export function MemoryEntries({
 }) {
   const { t } = useLingui();
   const tokens = useMobileTokens();
+  const sheetPadding = useSheetPadding();
   const [doc, setDoc] = useState(initial);
   const [undoRevision, setUndoRevision] = useState<number | null>(null);
   const [showPrompt, setShowPrompt] = useState(false);
@@ -104,7 +106,13 @@ export function MemoryEntries({
   return (
     <Modal visible presentationStyle="pageSheet" animationType="slide" onRequestClose={onClose}>
       <ScrollView
-        contentContainerStyle={{ padding: 24, gap: 16, backgroundColor: tokens.background }}
+        contentContainerStyle={{
+          padding: 24,
+          paddingLeft: 24 + sheetPadding.paddingLeft,
+          paddingRight: 24 + sheetPadding.paddingRight,
+          gap: 16,
+          backgroundColor: tokens.background,
+        }}
       >
         <Text accessibilityRole="header" style={{ color: tokens.foreground, fontSize: 20 }}>
           {doc?.path ?? t`Memory`}

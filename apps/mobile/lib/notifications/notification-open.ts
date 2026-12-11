@@ -2,11 +2,23 @@ export type NotificationRoute =
   | { pathname: "/routine"; params: { botId: string; routineId: string; spaceId?: string } }
   | {
       pathname: "/thread";
-      params: { botId: string; threadId?: string; spaceId?: string; name?: string };
+      params: {
+        botId: string;
+        threadId?: string;
+        spaceId?: string;
+        name?: string;
+        messageId?: string;
+      };
     }
   | {
       pathname: "/group-thread";
-      params: { groupId: string; threadId?: string; spaceId?: string; name?: string };
+      params: {
+        groupId: string;
+        threadId?: string;
+        spaceId?: string;
+        name?: string;
+        messageId?: string;
+      };
     };
 
 export type ThreadSpaceRequest =
@@ -47,12 +59,14 @@ export function notificationOpenTarget(data: unknown): NotificationRoute | null 
   const name = notificationField(record, "name");
   const botId = notificationField(record, "botId");
   const routineId = notificationField(record, "routineId");
+  const messageId = notificationField(record, "messageId");
   if (botId && routineId)
     return { pathname: "/routine", params: { botId, routineId, ...(spaceId ? { spaceId } : {}) } };
   const shared = {
     ...(threadId ? { threadId } : {}),
     ...(spaceId ? { spaceId } : {}),
     ...(name ? { name } : {}),
+    ...(messageId ? { messageId } : {}),
   };
   const groupId = notificationField(record, "groupId");
   if (groupId) return { pathname: "/group-thread", params: { groupId, ...shared } };
@@ -136,7 +150,12 @@ export function threadRouteSpaceOnFocus(input: ThreadRouteFocus): ThreadRouteFoc
   };
 }
 
-export type OpenedNotificationThread = { botId?: string; groupId?: string };
+export type OpenedNotificationThread = {
+  botId?: string;
+  groupId?: string;
+  messageId?: string;
+  spaceId?: string;
+};
 const openedThreadListeners = new Set<(target: OpenedNotificationThread) => void>();
 
 /** Subscribes to notification taps that open or revisit a chat thread. */
@@ -151,9 +170,17 @@ export function onNotificationThreadOpened(
 
 /** Notifies mounted thread views that a notification tap opened or revisited `target`. */
 export function notifyNotificationThreadOpened(target: NotificationRoute): void {
+  if (target.pathname === "/routine") return;
   const opened: OpenedNotificationThread =
     target.pathname === "/group-thread"
-      ? { groupId: target.params.groupId }
-      : { botId: target.params.botId };
+      ? {
+          groupId: target.params.groupId,
+          ...(target.params.messageId ? { messageId: target.params.messageId } : {}),
+        }
+      : {
+          botId: target.params.botId,
+          ...(target.params.messageId ? { messageId: target.params.messageId } : {}),
+        };
+  if (target.params.spaceId) opened.spaceId = target.params.spaceId;
   for (const listener of openedThreadListeners) listener(opened);
 }

@@ -691,6 +691,7 @@ describeWithDatabase("API authorization and resource isolation", () => {
       ["routines/update", { routineId: "missing-routine", name: "Nope" }],
       ["routines/remove", { routineId: "missing-routine" }],
       ["routines/testRun", { routineId: "missing-routine" }],
+      ["routines/runFromPage"],
       ["routines/history"],
       ["scratchpad/list", { botId: "missing-bot" }],
       ["scratchpad/create", { botId: "missing-bot", title: "Nope" }],
@@ -818,6 +819,7 @@ describeWithDatabase("API authorization and resource isolation", () => {
         { mailboxId: "missing-bot", threadId: "missing-thread", labelIds: [] },
       ],
       ["pages/ask"],
+      ["pages/routineAction"],
       ["pages/readSource"],
       ["pages/followSource"],
       ["usage/list"],
@@ -2347,6 +2349,7 @@ describeWithDatabase("API authorization and resource isolation", () => {
       expect(destroy).toHaveBeenCalledWith(
         expect.objectContaining({ providerRef }),
         expect.anything(),
+        { requireRemoval: true },
       );
       await expect(db.bot.findUnique({ where: { id: bot.id } })).resolves.not.toBeNull();
       await expect(

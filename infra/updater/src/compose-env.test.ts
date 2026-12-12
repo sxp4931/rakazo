@@ -102,7 +102,14 @@ const NOT_PASSED: Record<string, string> = {
  */
 const DENIED = {
   api: ["DATABASE_MIGRATION_URL"],
-  worker: ["BETTER_AUTH_SECRET", "DATABASE_MIGRATION_URL"],
+  worker: [
+    "BETTER_AUTH_SECRET",
+    "DATABASE_MIGRATION_URL",
+    // Shared hosting validation checks account creation only in the API, never the worker.
+    "OIDC_ALLOW_SIGNUP_BYPASS",
+    "SIGNUPS_ENABLED",
+    "RAKAZO_DESKTOP_STACK_TOKEN",
+  ],
 } as const;
 
 /** Reads a source scan cannot see: names held in constants or read by third-party SDKs. */
@@ -255,7 +262,12 @@ describe("api and worker environment allowlists", () => {
       expect(api).toContain(key);
       expect(worker).toContain(key);
     }
-    for (const key of ["BETTER_AUTH_SECRET", "OIDC_CLIENT_SECRET", "SCREEN_PROXY_SECRET"]) {
+    for (const key of [
+      "BETTER_AUTH_SECRET",
+      "OIDC_CLIENT_SECRET",
+      "SCREEN_PROXY_SECRET",
+      "RAKAZO_DESKTOP_STACK_TOKEN",
+    ]) {
       expect(api).toContain(key);
       expect(worker).not.toContain(key);
     }

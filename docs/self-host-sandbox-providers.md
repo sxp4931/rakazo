@@ -8,6 +8,10 @@ Set `COMPUTER_DEFAULT_MODE=dedicated` on the API and worker to give each new bot
 Computer when its request does not choose one. An explicit choice still wins, and existing bots
 keep their computer. Private Computers count toward `SANDBOX_MAX_COMPUTERS_PER_USER`.
 
+Hosting several people? `RAKAZO_MULTIUSER_HOSTING=true` makes dedicated Kubernetes computers,
+closed signup and HTTPS mandatory, and refuses host/team overrides. See
+[hosting several people](./self-host-multiuser-hosting.md).
+
 ## Quick pick
 
 | Goal                                                    | Set                                                                                       | Also need                                                                                                                             |

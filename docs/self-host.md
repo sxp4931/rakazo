@@ -209,7 +209,8 @@ Compose bot homes mount only their own subdirectory of the application volume us
   on your tailnet, LAN or VPN.
 - [Computer providers](./self-host-sandbox-providers.md) and
   [Docker computers](./self-host-docker-computers.md): where bot computers run and how they are
-  limited.
+  limited. [Hosting several people](./self-host-multiuser-hosting.md) covers the fail-closed
+  multiuser profile.
 - [Kubernetes / k3s installation](./self-host-kubernetes.md): a staged single-node recipe,
   computer isolation and login-gate troubleshooting ([한국어](./ko-KR/self-host-kubernetes.md)).
 - [Storage and encryption](./self-host-storage.md): content encryption, object storage and upload

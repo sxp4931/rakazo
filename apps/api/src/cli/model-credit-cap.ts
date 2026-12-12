@@ -25,14 +25,11 @@ const { prisma, pool } = createDb(env.databaseUrl, { keyProvider: contentKeyProv
 try {
   await runAsSystem("manage an account's model credit cap", async () => {
     const email = address.trim().toLowerCase();
-    const exact = await prisma.user.findUnique({ where: { email }, select: { id: true } });
-    const matches = exact
-      ? [exact]
-      : await prisma.user.findMany({
-          where: { email: { equals: email, mode: "insensitive" } },
-          select: { id: true },
-          take: 2,
-        });
+    const matches = await prisma.user.findMany({
+      where: { email: { equals: email, mode: "insensitive" } },
+      select: { id: true },
+      take: 2,
+    });
     const user = matches.length === 1 ? matches[0] : null;
     if (!user) throw new Error("No single account has that email");
     const status =

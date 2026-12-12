@@ -81,6 +81,7 @@ import { mailRoutes } from "./routes/mail.js";
 import { mcpRoutes } from "./routes/mcp.js";
 import { memoryRoutes } from "./routes/memory.js";
 import { messagingRoutes } from "./routes/messaging.js";
+import { modelCreditCapRoutes } from "./routes/model-credit-cap.js";
 import { modelsRoutes } from "./routes/models.js";
 import { onboardingRoutes } from "./routes/onboarding.js";
 import { organizationsRoutes } from "./routes/organizations.js";
@@ -252,6 +253,7 @@ export function createRouter(deps: RouterDeps) {
 
   return os.router({
     ...accountRoutes(ctx),
+    ...modelCreditCapRoutes(ctx),
     ...apiKeysRoutes(ctx),
     ...meetingRoutes(ctx),
     ...phoneCallRoutes(ctx),

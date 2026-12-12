@@ -140,6 +140,9 @@ const AdminBotTemplatesPage = lazyComponent(() =>
 const AdminAccessPage = lazyComponent(() =>
   import("./pages/auth/AdminAccessPage").then((module) => module.AdminAccessPage),
 );
+const AdminModelCreditCapPage = lazyComponent(() =>
+  import("./pages/auth/AdminModelCreditCapPage").then((module) => module.AdminModelCreditCapPage),
+);
 const NavLinkPage = lazyComponent(() =>
   import("./pages/NavLinkPage").then((module) => module.NavLinkPage),
 );
@@ -533,6 +536,16 @@ function SessionApp() {
                 path="/admin/access"
                 element={
                   user ? <AdminAccessPage /> : <Navigate to="/sign-in?next=/admin/access" replace />
+                }
+              />
+              <Route
+                path="/admin/credits"
+                element={
+                  user ? (
+                    <AdminModelCreditCapPage />
+                  ) : (
+                    <Navigate to="/sign-in?next=/admin/credits" replace />
+                  )
                 }
               />
               <Route

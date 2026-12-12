@@ -502,7 +502,6 @@
   "packages/adapters/src/runs/assembly/run-context.ts:ScreenRelease",
   "packages/adapters/src/runs/assembly/run-context.ts:ScreenState",
   "packages/adapters/src/runs/assembly/run-runtime.ts:ConnectorRuntime",
-  "packages/adapters/src/runs/assembly/run-runtime.ts:ConnectorRuntimeOverrides",
   "packages/adapters/src/runs/lifecycle/run-lifecycle.ts:RUN_SETUP_FAILURE_LIMIT",
   "packages/adapters/src/runs/lifecycle/run-lifecycle.ts:providerOutageRetryDelay",
   "packages/adapters/src/runs/lifecycle/run-lifecycle.ts:setupFailureStreak",

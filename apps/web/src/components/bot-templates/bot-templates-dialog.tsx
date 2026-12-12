@@ -175,11 +175,11 @@ export function BotTemplatesDialog({
   });
   const open = templates.data?.find((template) => template.id === openId);
 
-  function searchLabel(hit: BotTemplateSearchHit): string | null {
-    if (hit.field === "description") return t`Description`;
-    if (hit.field === "instructions") return t`Instructions`;
-    if (hit.field === "skill") return hit.title ? `${t`Skills`} · ${hit.title}` : t`Skills`;
-    if (hit.field === "routine") return hit.title ? `${t`Routines`} · ${hit.title}` : t`Routines`;
+  function searchLabel(hit: BotTemplateSearchHit): { group: string; title?: string } | null {
+    if (hit.field === "description") return { group: t`Description` };
+    if (hit.field === "instructions") return { group: t`Instructions` };
+    if (hit.field === "skill") return { group: t`Skills`, title: hit.title ?? undefined };
+    if (hit.field === "routine") return { group: t`Routines`, title: hit.title ?? undefined };
     return null;
   }
 
@@ -256,7 +256,10 @@ export function BotTemplatesDialog({
                   className="block line-clamp-2 text-body-sm text-muted-foreground/80"
                   dir="auto"
                 >
-                  <span className="font-medium text-muted-foreground">{label}</span>
+                  <span className="font-medium text-muted-foreground">
+                    {label.group}
+                    {label.title ? <span className="ms-1 font-normal">{label.title}</span> : null}
+                  </span>
                   {": "}
                   <HighlightedText text={hit.snippet} terms={terms} />
                 </span>

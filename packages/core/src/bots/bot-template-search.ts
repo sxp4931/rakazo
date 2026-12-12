@@ -1,7 +1,7 @@
 import type { BotTemplateListing } from "@rakazo/contracts";
 
 /** Where a search found a template. Name and summary are already on the card. */
-export type BotTemplateSearchField =
+type BotTemplateSearchField =
   | "name"
   | "summary"
   | "description"
@@ -18,7 +18,7 @@ export type BotTemplateSearchHit = {
   snippet: string;
 };
 
-export type BotTemplateTextPart = { text: string; match: boolean };
+type BotTemplateTextPart = { text: string; match: boolean };
 
 /** More terms than this only make the query impossible to satisfy by accident. */
 const MAX_TERMS = 8;

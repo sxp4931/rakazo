@@ -10,7 +10,6 @@
   "apps/api/src/bot-access/openai-compat.ts:completionId",
   "apps/api/src/bots/agent-import.ts:ImportedBotRequest",
   "apps/api/src/bots/agent-skills.ts:mapAgentSkill",
-  "apps/api/src/bots/bot-templates.ts:templatePlan",
   "apps/api/src/bots/bot-thread.ts:BotThreadDeps",
   "apps/api/src/bots/taught-skills.ts:expireTeachingSessionIfNeeded",
   "apps/api/src/bots/taught-skills.ts:stopTeachingSession",

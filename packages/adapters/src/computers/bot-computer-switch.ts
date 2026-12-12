@@ -1,7 +1,13 @@
 import type { AgentHomeStore, SandboxProvider } from "@rakazo/adapter-kit";
 import { createAdapterContext } from "@rakazo/adapter-kit";
 import type { Actor, Bot, ComputerMode } from "@rakazo/contracts";
-import { ACTIVE_RUN_STATUSES, ClientError, computerUsingRuns, stoppedComputer } from "@rakazo/core";
+import {
+  ACTIVE_RUN_STATUSES,
+  assertMultiuserHostingComputerMode,
+  ClientError,
+  computerUsingRuns,
+  stoppedComputer,
+} from "@rakazo/core";
 import type { createRepos, PrismaClient, ThreadEvents } from "@rakazo/db";
 import {
   assertCanChangeBot,
@@ -35,6 +41,7 @@ export async function switchBotComputer(
   botId: string,
   mode: ComputerMode,
 ): Promise<{ bot: Bot; switched: boolean }> {
+  assertMultiuserHostingComputerMode(mode);
   const bot = await deps.repos.getBot(actor, botId);
   await assertCanChangeBot(deps.prisma, actor, bot);
   if (!bot.computer) throw new IsolationError();

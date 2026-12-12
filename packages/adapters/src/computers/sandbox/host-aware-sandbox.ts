@@ -15,7 +15,12 @@ import type {
   WorkspaceDirectoryRequest,
   WorkspaceExportLimits,
 } from "@rakazo/adapter-kit";
-import { RELEASED_CONTROL } from "@rakazo/core";
+import {
+  assertMultiuserHostingComputerRef,
+  ClientError,
+  multiuserHostingEnabled,
+  RELEASED_CONTROL,
+} from "@rakazo/core";
 import type { PrismaClient } from "@rakazo/db";
 import { draftRecordingsOfLease, runAsSystem } from "@rakazo/db";
 import { getLogger } from "@rakazo/logging";
@@ -36,6 +41,7 @@ import {
   loadComputerOwnerSettings,
   loadComputerProviderSelection,
 } from "./configured-sandbox.js";
+import { MULTIUSER_HOSTING_SANDBOX_PROVIDERS } from "./multiuser-hosting.js";
 import { RemoteDiskSandbox } from "./remote-disk-sandbox.js";
 import type { SandboxProviderOptions } from "./sandbox-factory.js";
 import { createSandboxProvider } from "./sandbox-factory.js";
@@ -49,7 +55,18 @@ export async function createRunSandbox(
     remoteDiskHome?: RemoteDiskAgentHomeStore;
   },
 ): Promise<SandboxProvider> {
+  const multiuser = multiuserHostingEnabled(process.env);
+  if (multiuser && !MULTIUSER_HOSTING_SANDBOX_PROVIDERS.some((provider) => provider === kind))
+    throw new ClientError(
+      "FORBIDDEN",
+      `RAKAZO_MULTIUSER_HOSTING refuses the ${kind || "unknown"} computer provider; only ${MULTIUSER_HOSTING_SANDBOX_PROVIDERS.join(" or ")} is supported.`,
+    );
   const base = await createBaseRunSandbox(kind, opts);
+  // Saved Settings choices are an override the multiuser profile promises not to honor.
+  if (multiuser) {
+    getLogger().warn("multiuser hosting ignores saved computer provider overrides");
+    return guardMultiuserSandbox(base);
+  }
   // With the database at hand, Settings can send computers elsewhere: an admin's choice for
   // everyone, or an account's own provider.
   if (!opts.prisma || !opts.secrets || kind === "desktop" || kind === "fake") return base;
@@ -82,6 +99,47 @@ export async function createRunSandbox(
     .refresh()
     .catch((error) => getLogger().warn("computer_provider.load_failed", { error }));
   return configured;
+}
+
+/**
+ * Every operation that names a stored machine passes through here. A ref from before the
+ * profile may still point at Team, host, Docker or a remote provider; refuse it before the
+ * Kubernetes adapter can start, attach or exec anything.
+ */
+function guardMultiuserSandbox(base: SandboxProvider): SandboxProvider {
+  return new Proxy(base, {
+    get(target, property, receiver) {
+      const value = Reflect.get(target, property, receiver);
+      if (typeof value !== "function") return value;
+      return (...args: unknown[]) => {
+        const first = args[0];
+        if (first && typeof first === "object") {
+          const candidate = first as {
+            kind?: unknown;
+            providerKind?: unknown;
+            providerRef?: unknown;
+          };
+          const kind =
+            typeof candidate.kind === "string"
+              ? candidate.kind
+              : typeof candidate.providerKind === "string"
+                ? candidate.providerKind
+                : undefined;
+          if (kind !== undefined) {
+            assertMultiuserHostingComputerRef(
+              {
+                kind,
+                providerRef:
+                  typeof candidate.providerRef === "string" ? candidate.providerRef : null,
+              },
+              MULTIUSER_HOSTING_SANDBOX_PROVIDERS,
+            );
+          }
+        }
+        return value.apply(target, args);
+      };
+    },
+  });
 }
 
 async function createBaseRunSandbox(

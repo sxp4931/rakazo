@@ -16,7 +16,14 @@ import {
   initialBotMemory,
   resolveBotAvatarSet,
 } from "@rakazo/contracts";
-import { ClientError, displayName, phoneCallSettings, ringingCall } from "@rakazo/core";
+import {
+  assertMultiuserHostingComputerMode,
+  ClientError,
+  displayName,
+  multiuserHostingEnabled,
+  phoneCallSettings,
+  ringingCall,
+} from "@rakazo/core";
 import type { ComputerMode } from "../computers/computers.js";
 import {
   ensureComputerRecord,
@@ -645,10 +652,11 @@ export function createRepos(
         }
       }
       const computerMode = input.computerMode ?? resolveDefaultComputerMode();
+      assertMultiuserHostingComputerMode(computerMode);
       const settings = await prisma.deploymentSettings.findUnique({ where: { id: "default" } });
       const kind = newComputerKind(
         process.env.SANDBOX_PROVIDER ?? "docker",
-        settings?.computerHost,
+        multiuserHostingEnabled(process.env) ? null : settings?.computerHost,
       );
       const inTransaction = <T>(run: (tx: Prisma.TransactionClient) => Promise<T>) =>
         input.isolationLevel

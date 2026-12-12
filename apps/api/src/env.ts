@@ -13,6 +13,7 @@ import {
   deploymentLabsFromEnv,
   inboundOrigin,
   liveModelCatalogEnabled,
+  MULTIUSER_HOSTING_SANDBOX_PROVIDERS,
   mcpStdioOptionsFromEnv,
   messagingEnvFromProcess,
   openAiCompatAllowPublicHosts,
@@ -36,6 +37,7 @@ import {
 } from "@rakazo/contracts";
 import { parseCrispWebsiteId } from "@rakazo/contracts/content-security-policy";
 import {
+  assertMultiuserHostingConfig,
   attachmentCountFromEnv,
   parseEnvFlag,
   phoneCallSettings,
@@ -339,6 +341,15 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
   const authSecret = resolveAuthSecret(source);
   const webOrigin = webOriginFromEnv(source);
   const sandboxProvider = resolveSandboxProvider(source);
+  const authUrl = absoluteHttpOrigin(source.BETTER_AUTH_URL, webOrigin, "BETTER_AUTH_URL");
+  // Opt-in profile: refuse unsafe multiuser placement before the API listens.
+  assertMultiuserHostingConfig({
+    source,
+    sandboxProvider,
+    supportedSandboxProviders: MULTIUSER_HOSTING_SANDBOX_PROVIDERS,
+    webOrigin,
+    authUrl,
+  });
   const cloudAgentProvider = resolveCloudAgentProvider(source);
   const deploymentModel = resolveDeploymentModel(source);
   const sourceUpdatesEnabled = source.RAKAZO_SOURCE_UPDATES_ENABLED === "true";
@@ -355,7 +366,7 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
     desktopStackToken: optional(source.RAKAZO_DESKTOP_STACK_TOKEN),
     desktopPhonePairing: source.RAKAZO_DESKTOP_PHONE_PAIRING === "true",
     authSecret,
-    authUrl: absoluteHttpOrigin(source.BETTER_AUTH_URL, webOrigin, "BETTER_AUTH_URL"),
+    authUrl,
     webOrigin,
     extraAuthOrigins: parseExtraAuthOrigins(source.RAKAZO_EXTRA_AUTH_ORIGINS),
     passkeyAppleAppIds: list(source.PASSKEY_APPLE_APP_IDS),

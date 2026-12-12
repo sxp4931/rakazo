@@ -3,7 +3,7 @@ import { AgentImportCreateInput } from "@rakazo/contracts";
 import { findBotTemplate } from "@rakazo/core";
 import { describe, expect, it } from "vitest";
 import { managedAppCatalog } from "../account/onboarding.js";
-import { templateAppCards } from "./bot-templates.js";
+import { templateAppCards, templatePlan } from "./bot-templates.js";
 
 const entry = (connectorId: string, slug: string, name: string, connected: boolean) =>
   ({ connectorId, slug, name, logo: null, connected, noAuth: false }) as ConnectionCatalogItem;
@@ -22,6 +22,30 @@ describe("templateAppCards", () => {
       expect.objectContaining({ kind: "app_connect", name: "Google Calendar", status: "pending" }),
     ]);
     expect(templateAppCards(briefing, [])).toEqual([]);
+  });
+});
+
+describe("installed template copies", () => {
+  it("keeps a plan independent of later source changes", () => {
+    const source = findBotTemplate("morning-briefing")!;
+    const installed = templatePlan(source, "UTC");
+    const snapshot = structuredClone(installed.plan);
+    // An admin editing the source listing after install must not rewrite a bot already created.
+    source.instructions = "Changed after install";
+    source.skills[0]!.body = "Changed skill body";
+    expect(installed.plan).toEqual(snapshot);
+    expect(installed.plan.instructions[0]!.content).not.toBe("Changed after install");
+  });
+
+  it("gives each create its own mutable copy rather than sharing the source or another plan", () => {
+    const source = findBotTemplate("morning-briefing")!;
+    const first = templatePlan(source, "UTC");
+    const second = templatePlan(source, "UTC");
+    expect(first.plan.skills[0]).not.toBe(second.plan.skills[0]);
+    first.plan.skills[0]!.content = "Edited first copy";
+    first.plan.routines[0]!.content = "Edited first routine";
+    expect(second.plan.skills[0]!.content).not.toBe("Edited first copy");
+    expect(second.plan.routines[0]!.content).not.toBe("Edited first routine");
   });
 });
 

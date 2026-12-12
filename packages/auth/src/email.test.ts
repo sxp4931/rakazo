@@ -7,9 +7,12 @@ import { agentImportEmail } from "./agent-import-email.js";
 import {
   accountDeletionEmail,
   CATALOGS,
+  emailChangeCodeEmail,
+  emailChangeNoticeEmail,
   emailLocale,
   identityCodeEmail,
   passwordResetEmail,
+  registrationInvitationEmail,
   signInCodeEmail,
   verificationEmail,
 } from "./email.js";
@@ -65,6 +68,35 @@ describe("account email templates", () => {
       expect(message.html).not.toContain("<a ");
     },
   );
+
+  it("invites a new account with a pasted code and no link", async () => {
+    const message = await registrationInvitationEmail("user@example.test", "<invite-code>", "pl");
+    expect(message.subject).toBe(CATALOGS.pl!["You are invited to Rakazo"]);
+    expect(message.text).toContain("<invite-code>");
+    expect(message.html).toContain("&lt;invite-code&gt;");
+    expect(message.html).not.toContain('href="');
+    expect(message.text).toContain("24");
+  });
+
+  it("sends a pasted fifteen-minute email change code with no link", async () => {
+    const message = await emailChangeCodeEmail("<change-code>", "pl");
+    expect("to" in message).toBe(false);
+    expect(message.subject).toBe(CATALOGS.pl!["Your Rakazo email change code"]);
+    expect(message.text).toContain("<change-code>");
+    expect(message.html).toContain("&lt;change-code&gt;");
+    expect(message.html).not.toContain('href="');
+    expect(message.text).toContain("piętnaście minut");
+  });
+
+  it("warns the old mailbox and never authorizes the change", async () => {
+    const message = await emailChangeNoticeEmail("n<****>@example.test", "pl");
+    expect("to" in message).toBe(false);
+    expect(message.subject).toBe(CATALOGS.pl!["A request to change your Rakazo email"]);
+    expect(message.text).toContain("n<****>@example.test");
+    expect(message.html).toContain("n&lt;****&gt;@example.test");
+    expect(message.html).not.toContain('href="');
+    expect(message.text).toContain("nie autoryzuje");
+  });
 });
 
 // Every template must retain the same layout and a text alternative.
@@ -77,6 +109,9 @@ it("shares the layout across account, product and marketplace emails", async () 
     passwordResetEmail(user, url),
     accountDeletionEmail(user.email, "123456"),
     identityCodeEmail(user.email, "123456"),
+    registrationInvitationEmail(user.email, "123456"),
+    emailChangeCodeEmail("123456"),
+    emailChangeNoticeEmail("n****@example.com"),
     welcomeEmail(user, url),
     homeDeletionEmail(user, new Date(), "plan-ended", url),
     homeDeletionEmail(user, new Date(), "unused", url),

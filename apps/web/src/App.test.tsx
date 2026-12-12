@@ -74,6 +74,9 @@ vi.mock("./pages/integrations/IntegrationSetup", () => ({ IntegrationSetupPage: 
 vi.mock("./pages/integrations/McpOAuthCallback", () => ({
   McpOAuthCallbackPage: () => <div>MCP callback</div>,
 }));
+vi.mock("./pages/auth/RegisterInvite", () => ({
+  RegisterInvitePage: () => <div>Register invite</div>,
+}));
 
 import { App } from "./App";
 
@@ -208,6 +211,33 @@ it.each([
     }
   },
 );
+
+it("opens invitation redemption for a signed-out visitor and sends a signed-in user to the app", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const render = async (session: SessionState) => {
+    capability.session = session;
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={["/register-invite"]}>
+          <App />
+        </MemoryRouter>,
+      );
+      await flush();
+    });
+  };
+  try {
+    await render({ isPending: false, data: null, error: null });
+    expect(container.textContent).toBe("Register invite");
+    await render(signedIn);
+    expect(container.textContent).toBe("Shell");
+  } finally {
+    capability.session = null;
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
 
 it("keeps the sign-in page mounted while a signed-out session refetches", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);

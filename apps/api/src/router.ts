@@ -81,6 +81,7 @@ import { mailRoutes } from "./routes/mail.js";
 import { mcpRoutes } from "./routes/mcp.js";
 import { memoryRoutes } from "./routes/memory.js";
 import { messagingRoutes } from "./routes/messaging.js";
+import { modelCreditCapRoutes } from "./routes/model-credit-cap.js";
 import { modelsRoutes } from "./routes/models.js";
 import { onboardingRoutes } from "./routes/onboarding.js";
 import { organizationsRoutes } from "./routes/organizations.js";
@@ -202,6 +203,8 @@ export interface RouterDeps {
     publishedInboundOrigin?: string;
     navLinks?: NavLink[];
     adminEmails?: string[];
+    /** Stable user id of the single server admin; ignores `adminEmails` when set. */
+    adminUserId?: string;
     creditCodes?: Map<string, CreditCode>;
     /** Labs features this deployment turns on for every account. */
     deploymentLabs?: LabFeature[];
@@ -250,6 +253,7 @@ export function createRouter(deps: RouterDeps) {
 
   return os.router({
     ...accountRoutes(ctx),
+    ...modelCreditCapRoutes(ctx),
     ...apiKeysRoutes(ctx),
     ...meetingRoutes(ctx),
     ...phoneCallRoutes(ctx),
@@ -296,6 +300,7 @@ export function routerEnv(env: AppEnv): RouterDeps["env"] {
     phoneCallRingSeconds: env.phoneCallRingSeconds,
     navLinks: env.navLinks,
     adminEmails: env.adminEmails,
+    adminUserId: env.adminUserId,
     creditCodes: env.creditCodes,
     maxUploadSizeBytes: env.maxUploadSizeBytes,
     maxAttachmentsPerMessage: env.maxAttachmentsPerMessage,

@@ -21,6 +21,7 @@ import { COMPUTER_BUSY_ERROR, COMPUTER_RECOVERY_REQUIRED_ERROR } from "@rakazo/c
 import {
   ACTIVE_RUN_STATUSES,
   abortableDelay,
+  assertMultiuserHostingComputerRecord,
   ClientError,
   computerUsingRuns,
   isAbortError,
@@ -57,6 +58,7 @@ import {
   removeDeletedBotWorkspaces,
   restoreComputerWorkspace,
 } from "./computer-workspace.js";
+import { MULTIUSER_HOSTING_SANDBOX_PROVIDERS } from "./sandbox/multiuser-hosting.js";
 import { sandboxAllowanceUsedUp } from "./sandbox/sandbox-allowance.js";
 import {
   isSandboxDamagedError,
@@ -261,6 +263,9 @@ export async function provisionComputer(
       preparationMs: Math.round(preparationMs),
     });
   let existing = await deps.prisma.computer.findUniqueOrThrow({ where: { id: computerId } });
+  // A computer stored before the profile was enabled must not boot on its old Team, provider
+  // or legacy remote reference. Refuse before any provider read, lease or provisioning call.
+  assertMultiuserHostingComputerRecord(existing, MULTIUSER_HOSTING_SANDBOX_PROVIDERS);
   // A refusal reaches the bot only as "Computer is busy", so the cause is logged here.
   const busy = (reason: string) => {
     log.warn("computer.busy", {
@@ -1125,6 +1130,7 @@ export async function acquireComputerExecutionLease(
   } & ({ workerId: string; runFence: number } | { workerId?: never; runFence?: never }),
 ): Promise<ComputerExecutionLease | null> {
   const computer = await prisma.computer.findUniqueOrThrow({ where: { id: input.computerId } });
+  assertMultiuserHostingComputerRecord(computer, MULTIUSER_HOSTING_SANDBOX_PROVIDERS);
   if (computer.maintenanceId && computer.maintenanceId !== input.runId)
     throw new ComputerBusyError();
   if (computer.scope !== "team") return null;
@@ -1398,6 +1404,7 @@ export async function replaceComputer(
   options?: { handBackIdleTakeover?: boolean; requireAssignedBot?: boolean },
 ): Promise<ComputerRef> {
   let existing = await deps.prisma.computer.findUniqueOrThrow({ where: { id: computerId } });
+  assertMultiuserHostingComputerRecord(existing, MULTIUSER_HOSTING_SANDBOX_PROVIDERS);
   if (existing.maintenanceId && existing.maintenanceId !== context.operationId)
     throw new ComputerBusyError();
   const botId = context.botId;

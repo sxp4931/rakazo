@@ -519,6 +519,36 @@ it("offers no demo sign-in on other servers", async () => {
   expect(button("Sign in with demo account")).toBeUndefined();
 });
 
+it("offers invitation redemption on sign-in while registration is closed", async () => {
+  vi.mocked(fetchAuthCapabilities).mockResolvedValue({
+    ...capabilities,
+    passwordAuth: true,
+    registrationOpen: false,
+  });
+  await render("in", "/sign-in");
+  expect(host.textContent).toContain("Have an invitation code?");
+  const invite = [...host.querySelectorAll("a")].find(
+    (node) => node.textContent?.trim() === "Create your account",
+  );
+  expect(invite?.getAttribute("href")).toBe("/register-invite");
+  expect(
+    [...host.querySelectorAll("a")].find((node) => node.textContent?.trim() === "Sign up"),
+  ).toBeUndefined();
+});
+
+it("offers ordinary sign-up and no invitation entry while registration is open", async () => {
+  vi.mocked(fetchAuthCapabilities).mockResolvedValue({
+    ...capabilities,
+    passwordAuth: true,
+    registrationOpen: true,
+  });
+  await render("in", "/sign-in");
+  expect(host.textContent).not.toContain("Have an invitation code?");
+  expect(
+    [...host.querySelectorAll("a")].find((node) => node.textContent?.trim() === "Sign up"),
+  ).toBeDefined();
+});
+
 it("shows Forgot password? even when email reset is disabled and explains why on the forgot page", async () => {
   vi.mocked(fetchAuthCapabilities).mockResolvedValue({
     passwordAuth: true,

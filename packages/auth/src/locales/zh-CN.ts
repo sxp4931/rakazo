@@ -58,4 +58,20 @@ export const ZH_CN_MESSAGES: Record<string, string> = {
   "{inviter} invited you to join {space} on Rakazo.": "{inviter} 邀请你加入 Rakazo 上的 {space}。",
   "Join {space}": "加入 {space}",
   "This invitation expires in 7 days.": "此邀请将在 7 天后过期。",
+  "Your Rakazo email change code": "你的 Rakazo 邮箱更改验证码",
+  "Enter this code in Settings to confirm your new email address:":
+    "在设置中输入此验证码以确认你的新邮箱地址：",
+  "This code expires in fifteen minutes. If you did not ask to change your email, ignore this email; your address stays the same.":
+    "此验证码将在十五分钟后失效。如果你没有要求更改邮箱，请忽略此消息；你的地址将保持不变。",
+  "A request to change your Rakazo email": "Rakazo 邮箱更改请求",
+  "Someone asked to change the email address on your Rakazo account to {email}.":
+    "有人请求将你的 Rakazo 账户邮箱更改为 {email}。",
+  "The change completes only after the code sent to the new address is entered. If this was not you, sign in to Settings, cancel the pending change, and change your password.":
+    "只有输入发送到新地址的验证码后，更改才会完成。如果这不是你本人操作，请登录设置，取消待处理的更改，并修改密码。",
+  "This notice does not authorize any change by itself.": "此通知本身不授权任何更改。",
+  "You are invited to Rakazo": "你受邀加入 Rakazo",
+  "An administrator invited you to create a Rakazo account.": "管理员邀请你创建 Rakazo 账户。",
+  "Enter this code on the invitation page:": "在邀请页面输入此验证码：",
+  "This code expires in 24 hours. If you were not expecting this invitation, ignore this email.":
+    "此验证码将在 24 小时后失效。如果你没有预期收到此邀请，请忽略此邮件。",
 };

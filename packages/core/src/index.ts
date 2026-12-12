@@ -1,6 +1,7 @@
 export * from "./account/ai-consent.js";
 export * from "./account/auth-flow.js";
 export * from "./account/email-typo.js";
+export * from "./account/multiuser-hosting.js";
 export * from "./account/organization-domains.js";
 export * from "./account/organizations.js";
 export * from "./account/passkey-offer.js";
@@ -36,6 +37,7 @@ export * from "./bots/bot-messages.prompt.js";
 export * from "./bots/bot-model.js";
 export * from "./bots/bot-sections.js";
 export * from "./bots/bot-sender-name.js";
+export * from "./bots/bot-template-search.js";
 export * from "./bots/bot-templates.js";
 export * from "./bots/display-name.js";
 export * from "./bots/identity-display.js";

@@ -34,6 +34,7 @@ import {
   runAsSystem,
 } from "@rakazo/db";
 import { redactSensitiveText } from "@rakazo/logging";
+import { hasAvailableAdmin } from "../auth/admins.js";
 
 /** A bot can have no name or instructions yet; sharing it is refused until it has both. */
 type ShareDraft = Omit<BotTemplateContent, "summary" | "sample" | "apps">;
@@ -282,11 +283,15 @@ export async function botTemplateSharing(
  * waiting or turned down; a listed version stays listed until the new one is approved.
  */
 export async function shareBotTemplate(
-  deps: { prisma: PrismaClient; adminEmails: readonly string[] },
+  deps: {
+    prisma: PrismaClient;
+    adminEmails: readonly string[];
+    adminUserId?: string;
+  },
   actor: Actor,
   input: { botId: string; fingerprint: string; summary: string },
 ): Promise<BotTemplateShare> {
-  if (deps.adminEmails.length === 0) {
+  if (!(await hasAvailableAdmin({ prisma: deps.prisma, env: deps }))) {
     throw new ClientError("CONFLICT", "This server has no admins to review shared bots.");
   }
   await ownBot(deps.prisma, actor, input.botId);

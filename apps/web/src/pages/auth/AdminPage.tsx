@@ -10,6 +10,7 @@ import { PageLoading } from "../../components/PageLoading";
 import { WindowChrome } from "../../components/WindowChrome";
 import { useSpaceQueries } from "../../lib/query/query";
 import { errorDetails } from "../../lib/query/user-error";
+import { RegistrationInvitationsSection } from "./RegistrationInvitationsSection";
 import { ServerUpdateSection } from "./ServerUpdateSection";
 
 export function AdminPage() {
@@ -65,6 +66,13 @@ export function AdminPage() {
                     className="text-muted-foreground rtl:rotate-180"
                   />
                 </Link>
+                <Link to="/admin/credits" className={linkClass}>
+                  <Trans>Model credit caps</Trans>
+                  <ChevronRight
+                    aria-hidden="true"
+                    className="text-muted-foreground rtl:rotate-180"
+                  />
+                </Link>
                 <Link to="/admin/plugins" className={linkClass}>
                   <Trans>Plugin submissions</Trans>
                   <ChevronRight
@@ -87,6 +95,9 @@ export function AdminPage() {
                   />
                 </Link>
               </nav>
+              <div className="mt-8">
+                <RegistrationInvitationsSection />
+              </div>
             </>
           )}
         </div>

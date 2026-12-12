@@ -62,4 +62,21 @@ export const AR_MESSAGES: Record<string, string> = {
     "دعاك {inviter} للانضمام إلى {space} على Rakazo.",
   "Join {space}": "الانضمام إلى {space}",
   "This invitation expires in 7 days.": "تنتهي صلاحية هذه الدعوة خلال 7 أيام.",
+  "Your Rakazo email change code": "رمز تغيير بريد Rakazo الإلكتروني",
+  "Enter this code in Settings to confirm your new email address:":
+    "أدخل هذا الرمز في الإعدادات لتأكيد عنوان بريدك الإلكتروني الجديد:",
+  "This code expires in fifteen minutes. If you did not ask to change your email, ignore this email; your address stays the same.":
+    "ينتهي صلاحية هذا الرمز بعد خمس عشرة دقيقة. إذا لم تطلب تغيير بريدك الإلكتروني، فتجاهل هذه الرسالة؛ سيبقى عنوانك كما هو.",
+  "A request to change your Rakazo email": "طلب تغيير بريد Rakazo الإلكتروني",
+  "Someone asked to change the email address on your Rakazo account to {email}.":
+    "طلب شخص ما تغيير عنوان البريد الإلكتروني لحسابك في Rakazo إلى {email}.",
+  "The change completes only after the code sent to the new address is entered. If this was not you, sign in to Settings, cancel the pending change, and change your password.":
+    "لا يكتمل التغيير إلا بعد إدخال الرمز المرسل إلى العنوان الجديد. إذا لم تكن أنت، فسجّل الدخول إلى الإعدادات، وألغِ التغيير المعلّق، وغيّر كلمة المرور.",
+  "This notice does not authorize any change by itself.": "هذا الإشعار لا يصرّح بأي تغيير بمفرده.",
+  "You are invited to Rakazo": "أنت مدعو إلى Rakazo",
+  "An administrator invited you to create a Rakazo account.":
+    "دعاك أحد المسؤولين لإنشاء حساب Rakazo.",
+  "Enter this code on the invitation page:": "أدخل هذا الرمز في صفحة الدعوة:",
+  "This code expires in 24 hours. If you were not expecting this invitation, ignore this email.":
+    "ينتهي صلاحية هذا الرمز بعد 24 ساعة. إذا لم تكن تتوقع هذه الدعوة، فتجاهل هذه الرسالة.",
 };

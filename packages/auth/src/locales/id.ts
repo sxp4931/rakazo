@@ -66,4 +66,22 @@ export const ID_MESSAGES: Record<string, string> = {
     "{inviter} mengundang Anda untuk bergabung dengan {space} di Rakazo.",
   "Join {space}": "Gabung ke {space}",
   "This invitation expires in 7 days.": "Undangan ini kedaluwarsa dalam 7 hari.",
+  "Your Rakazo email change code": "Kode perubahan email Rakazo Anda",
+  "Enter this code in Settings to confirm your new email address:":
+    "Masukkan kode ini di Pengaturan untuk mengonfirmasi alamat email baru Anda:",
+  "This code expires in fifteen minutes. If you did not ask to change your email, ignore this email; your address stays the same.":
+    "Kode ini kedaluwarsa dalam lima belas menit. Jika Anda tidak meminta perubahan email, abaikan pesan ini; alamat Anda tetap sama.",
+  "A request to change your Rakazo email": "Permintaan untuk mengubah email Rakazo Anda",
+  "Someone asked to change the email address on your Rakazo account to {email}.":
+    "Seseorang meminta untuk mengubah alamat email akun Rakazo Anda menjadi {email}.",
+  "The change completes only after the code sent to the new address is entered. If this was not you, sign in to Settings, cancel the pending change, and change your password.":
+    "Perubahan hanya selesai setelah kode yang dikirim ke alamat baru dimasukkan. Jika bukan Anda, masuk ke Pengaturan, batalkan perubahan yang tertunda, dan ubah kata sandi Anda.",
+  "This notice does not authorize any change by itself.":
+    "Pemberitahuan ini tidak memberi izin atas perubahan apa pun dengan sendirinya.",
+  "You are invited to Rakazo": "Anda diundang ke Rakazo",
+  "An administrator invited you to create a Rakazo account.":
+    "Seorang administrator mengundang Anda untuk membuat akun Rakazo.",
+  "Enter this code on the invitation page:": "Masukkan kode ini di halaman undangan:",
+  "This code expires in 24 hours. If you were not expecting this invitation, ignore this email.":
+    "Kode ini kedaluwarsa dalam 24 jam. Jika Anda tidak mengharapkan undangan ini, abaikan email ini.",
 };

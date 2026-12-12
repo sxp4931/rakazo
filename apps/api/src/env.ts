@@ -13,6 +13,7 @@ import {
   deploymentLabsFromEnv,
   inboundOrigin,
   liveModelCatalogEnabled,
+  MULTIUSER_HOSTING_SANDBOX_PROVIDERS,
   mcpStdioOptionsFromEnv,
   messagingEnvFromProcess,
   openAiCompatAllowPublicHosts,
@@ -36,6 +37,7 @@ import {
 } from "@rakazo/contracts";
 import { parseCrispWebsiteId } from "@rakazo/contracts/content-security-policy";
 import {
+  assertMultiuserHostingConfig,
   attachmentCountFromEnv,
   parseEnvFlag,
   phoneCallSettings,
@@ -119,8 +121,10 @@ export interface AppEnv extends MessagingEnvironmentValues {
   /** Operator menu links that frame a same-origin page (RAKAZO_NAV_LINKS). */
   navLinks?: NavLink[];
   /** Verified accounts that review plugin submissions, add stdio MCP servers, and grant access
-   * (RAKAZO_ADMIN_EMAILS), lowercased. */
+   * (RAKAZO_ADMIN_EMAILS), lowercased. Ignored when `adminUserId` is set. */
   adminEmails: string[];
+  /** Stable user id of the single server admin (RAKAZO_ADMIN_USER_ID). Authoritative when set. */
+  adminUserId: string | undefined;
   /** Codes an account owner redeems once for free credits (CREDIT_CODES), keyed by code. */
   creditCodes: Map<string, CreditCode>;
   phoneCallsEnabled: boolean;
@@ -337,6 +341,15 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
   const authSecret = resolveAuthSecret(source);
   const webOrigin = webOriginFromEnv(source);
   const sandboxProvider = resolveSandboxProvider(source);
+  const authUrl = absoluteHttpOrigin(source.BETTER_AUTH_URL, webOrigin, "BETTER_AUTH_URL");
+  // Opt-in profile: refuse unsafe multiuser placement before the API listens.
+  assertMultiuserHostingConfig({
+    source,
+    sandboxProvider,
+    supportedSandboxProviders: MULTIUSER_HOSTING_SANDBOX_PROVIDERS,
+    webOrigin,
+    authUrl,
+  });
   const cloudAgentProvider = resolveCloudAgentProvider(source);
   const deploymentModel = resolveDeploymentModel(source);
   const sourceUpdatesEnabled = source.RAKAZO_SOURCE_UPDATES_ENABLED === "true";
@@ -353,7 +366,7 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
     desktopStackToken: optional(source.RAKAZO_DESKTOP_STACK_TOKEN),
     desktopPhonePairing: source.RAKAZO_DESKTOP_PHONE_PAIRING === "true",
     authSecret,
-    authUrl: absoluteHttpOrigin(source.BETTER_AUTH_URL, webOrigin, "BETTER_AUTH_URL"),
+    authUrl,
     webOrigin,
     extraAuthOrigins: parseExtraAuthOrigins(source.RAKAZO_EXTRA_AUTH_ORIGINS),
     passkeyAppleAppIds: list(source.PASSKEY_APPLE_APP_IDS),
@@ -383,6 +396,7 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
     computerSettingsEnabled: source.COMPUTER_SETTINGS_ENABLED === "true",
     navLinks: parseNavLinks(source.RAKAZO_NAV_LINKS),
     adminEmails: list(source.RAKAZO_ADMIN_EMAILS).map((email) => email.toLowerCase()),
+    adminUserId: optional(source.RAKAZO_ADMIN_USER_ID),
     creditCodes: parseCreditCodes(source.CREDIT_CODES),
     ...phoneCallSettings(source),
     maxUploadSizeBytes: uploadSizeFromEnv(source),

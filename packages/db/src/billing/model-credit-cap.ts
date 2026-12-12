@@ -34,6 +34,7 @@ export async function setModelCreditCap(
   prisma: PrismaClient,
   userId: string,
   capMicros: bigint | null,
+  by = "operator",
 ) {
   if (capMicros !== null && (capMicros < 0n || capMicros > 10_000_000_000n))
     throw new Error("Usage cap must be between $0 and $10,000");
@@ -52,7 +53,7 @@ export async function setModelCreditCap(
         details: {
           previousMicros: previous.modelCreditCapMicros?.toString() ?? null,
           capMicros: capMicros?.toString() ?? null,
-          by: "operator",
+          by,
         },
       },
     });

@@ -65,4 +65,22 @@ export const KO_MESSAGES: Record<string, string> = {
     "{inviter}님이 Rakazo의 {space}에 참여하도록 초대했습니다.",
   "Join {space}": "{space} 참여하기",
   "This invitation expires in 7 days.": "이 초대는 7일 후에 만료됩니다.",
+  "Your Rakazo email change code": "Rakazo 이메일 변경 코드",
+  "Enter this code in Settings to confirm your new email address:":
+    "새 이메일 주소를 확인하려면 설정에서 이 코드를 입력하세요:",
+  "This code expires in fifteen minutes. If you did not ask to change your email, ignore this email; your address stays the same.":
+    "이 코드는 15분 후에 만료됩니다. 이메일 변경을 요청하지 않았다면 이 메시지를 무시하세요. 주소는 그대로 유지됩니다.",
+  "A request to change your Rakazo email": "Rakazo 이메일 변경 요청",
+  "Someone asked to change the email address on your Rakazo account to {email}.":
+    "누군가 Rakazo 계정의 이메일 주소를 {email}(으)로 변경하도록 요청했습니다.",
+  "The change completes only after the code sent to the new address is entered. If this was not you, sign in to Settings, cancel the pending change, and change your password.":
+    "변경은 새 주소로 전송된 코드를 입력한 후에만 완료됩니다. 본인이 아니라면 설정에 로그인하여 대기 중인 변경을 취소하고 비밀번호를 변경하세요.",
+  "This notice does not authorize any change by itself.":
+    "이 알림 자체는 어떤 변경도 승인하지 않습니다.",
+  "You are invited to Rakazo": "Rakazo에 초대되었습니다",
+  "An administrator invited you to create a Rakazo account.":
+    "관리자가 Rakazo 계정을 만들도록 초대했습니다.",
+  "Enter this code on the invitation page:": "초대 페이지에서 이 코드를 입력하세요:",
+  "This code expires in 24 hours. If you were not expecting this invitation, ignore this email.":
+    "이 코드는 24시간 후에 만료됩니다. 이 초대를 예상하지 못했다면 이 이메일을 무시하세요.",
 };

@@ -33,7 +33,7 @@ import {
 import type { Actor, ComputerProviderSettings, ComputerProviderUpdate } from "@rakazo/contracts";
 import { COMPUTER_SIGN_IN_CALLBACK_PATH } from "@rakazo/contracts";
 import { computerProviderProblems } from "@rakazo/contracts/computer";
-import { ClientError } from "@rakazo/core";
+import { ClientError, multiuserHostingEnabled } from "@rakazo/core";
 import type { PrismaClient } from "@rakazo/db";
 import { Prisma, runAsSystem, withTransactionRetry } from "@rakazo/db";
 import { bestEffort, getLogger } from "@rakazo/logging";
@@ -266,6 +266,7 @@ export async function updateComputerProviderSettings(
 
 /** Where computers run while an account keeps the deployment default. */
 async function deploymentProvider(deps: ComputerProviderConfigDeps) {
+  if (multiuserHostingEnabled(process.env)) return deps.env.sandboxProvider;
   // Only a saved connection that still reads counts; otherwise computers use the environment's.
   const selection = await loadComputerProviderSelection(deps.prisma, deps.secrets);
   if (!routesBySettings(deps.env.sandboxProvider) || selection.provider === "default")
@@ -512,6 +513,7 @@ export function effectiveSandboxProvider(
   settings: { computerProvider?: string | null; computerProviderCipher?: string | null } | null,
   envProvider: string,
 ) {
+  if (multiuserHostingEnabled(process.env)) return envProvider;
   if (!routesBySettings(envProvider)) return envProvider;
   return (settings?.computerProviderCipher && settings.computerProvider) || envProvider;
 }

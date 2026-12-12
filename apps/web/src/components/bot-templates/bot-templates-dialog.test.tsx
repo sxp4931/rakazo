@@ -30,6 +30,7 @@ vi.mock("@rakazo/chat-ui/web", async () => {
 vi.mock("@rakazo/ui-web", () => {
   const Box = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
   return {
+    Badge: Box,
     Button: ({
       variant: _variant,
       size: _size,
@@ -42,6 +43,32 @@ vi.mock("@rakazo/ui-web", () => {
     DialogContent: Box,
     DialogHeader: Box,
     DialogTitle: Box,
+    Empty: Box,
+    EmptyContent: Box,
+    EmptyHeader: Box,
+    EmptyMedia: Box,
+    EmptyTitle: Box,
+    ListSearchInput: ({
+      query,
+      setQuery,
+      label,
+      placeholder,
+      type,
+    }: {
+      query: string;
+      setQuery: (query: string) => void;
+      label: string;
+      placeholder: string;
+      type?: string;
+    }) => (
+      <input
+        type={type ?? "text"}
+        aria-label={label}
+        placeholder={placeholder}
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+      />
+    ),
     SectionHeading: Box,
     Spinner: () => <span role="status" />,
   };
@@ -75,8 +102,11 @@ function Roster() {
 const onOpenBot = vi.fn();
 let container: HTMLDivElement;
 let root: Root;
-async function render(listed: BotTemplateListing = template) {
-  bots.templates.mockResolvedValue([listed]);
+async function render(
+  listed: BotTemplateListing | BotTemplateListing[] = template,
+  options: { open?: boolean } = {},
+) {
+  bots.templates.mockResolvedValue(Array.isArray(listed) ? listed : [listed]);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const tree = (open: boolean) => (
     <QueryClientProvider client={client}>
@@ -88,10 +118,21 @@ async function render(listed: BotTemplateListing = template) {
   await vi.waitFor(() =>
     expect(container.querySelector('[data-testid="bot-template-card"]')).toBeTruthy(),
   );
-  await act(async () =>
-    container.querySelector<HTMLButtonElement>('[data-testid="bot-template-card"]')!.click(),
-  );
+  if (options.open !== false) {
+    await act(async () =>
+      container.querySelector<HTMLButtonElement>('[data-testid="bot-template-card"]')!.click(),
+    );
+  }
   return { close: () => act(async () => root.render(tree(false))) };
+}
+
+async function typeSearch(value: string) {
+  const input = container.querySelector<HTMLInputElement>('input[type="search"]')!;
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!;
+  await act(async () => {
+    setter.set!.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
 }
 
 beforeEach(() => {
@@ -193,4 +234,58 @@ it("shows the bot's description and each skill's description among what a templa
   await act(async () => rows[1]!.click());
   expect(container.textContent).toContain("Writes the digest.");
   expect(container.textContent).toContain("Skill steps.");
+});
+
+it("keeps built-ins and finds a shared template by what its instructions say", async () => {
+  const community: BotTemplateListing = {
+    ...template,
+    id: "shared-digest",
+    name: "Team digest",
+    summary: "Summarizes the week",
+    description: "A weekly note",
+    instructions: "Read the inbox and send a digest.",
+    community: true,
+  };
+  await render([template, community], { open: false });
+  expect(container.textContent).toContain("Built-in");
+  expect(container.textContent).toContain("Approved");
+  expect(container.querySelectorAll('[data-testid="bot-template-card"]')).toHaveLength(2);
+
+  await typeSearch("inbox");
+  const cards = [...container.querySelectorAll('[data-testid="bot-template-card"]')];
+  expect(cards).toHaveLength(1);
+  expect(cards[0]!.textContent).toContain("Team digest");
+  expect(cards[0]!.textContent).toContain("Instructions");
+  expect(cards[0]!.querySelector("mark")?.textContent).toBe("inbox");
+});
+
+it("says when nothing matches and clears the search", async () => {
+  await render(template, { open: false });
+  await typeSearch("nothing-matches-this");
+  expect(container.textContent).toContain("No matching bots");
+  expect(container.querySelectorAll('[data-testid="bot-template-card"]')).toHaveLength(0);
+
+  await act(async () => button("Clear")?.click());
+  expect(container.querySelectorAll('[data-testid="bot-template-card"]')).toHaveLength(1);
+});
+
+it("shows matched template text as text, never as markup", async () => {
+  await render(
+    { ...template, instructions: "Never write <img src=x onerror=alert(1)>." },
+    { open: false },
+  );
+  await typeSearch("img");
+  expect(container.querySelector("img")).toBeNull();
+  expect(container.textContent).toContain("<img src=x");
+});
+
+it("creates from a shared template with only its id, version and name", async () => {
+  bots.createFromTemplate.mockResolvedValue({ bot: made, created: true });
+  await render({ ...template, community: true });
+  await act(async () => button("Create bot")?.click());
+  expect(bots.createFromTemplate).toHaveBeenCalledWith({
+    templateId: "weekly-digest",
+    version: 3,
+    name: "Weekly digest",
+  });
 });

@@ -65,4 +65,22 @@ export const RU_MESSAGES: Record<string, string> = {
     "{inviter} приглашает вас присоединиться к {space} в Rakazo.",
   "Join {space}": "Присоединиться к {space}",
   "This invitation expires in 7 days.": "Приглашение действует 7 дней.",
+  "Your Rakazo email change code": "Ваш код для смены эл. почты Rakazo",
+  "Enter this code in Settings to confirm your new email address:":
+    "Введите этот код в настройках, чтобы подтвердить новый адрес электронной почты:",
+  "This code expires in fifteen minutes. If you did not ask to change your email, ignore this email; your address stays the same.":
+    "Этот код действует пятнадцать минут. Если вы не просили изменить эл. почту, проигнорируйте это письмо; ваш адрес останется прежним.",
+  "A request to change your Rakazo email": "Запрос на смену эл. почты Rakazo",
+  "Someone asked to change the email address on your Rakazo account to {email}.":
+    "Кто-то запросил смену адреса электронной почты вашей учётной записи Rakazo на {email}.",
+  "The change completes only after the code sent to the new address is entered. If this was not you, sign in to Settings, cancel the pending change, and change your password.":
+    "Смена завершится только после ввода кода, отправленного на новый адрес. Если это были не вы, войдите в настройки, отмените ожидающую смену и измените пароль.",
+  "This notice does not authorize any change by itself.":
+    "Это уведомление само по себе не разрешает никаких изменений.",
+  "You are invited to Rakazo": "Вас приглашают в Rakazo",
+  "An administrator invited you to create a Rakazo account.":
+    "Администратор пригласил вас создать учётную запись Rakazo.",
+  "Enter this code on the invitation page:": "Введите этот код на странице приглашения:",
+  "This code expires in 24 hours. If you were not expecting this invitation, ignore this email.":
+    "Этот код действует 24 часа. Если вы не ждали это приглашение, проигнорируйте письмо.",
 };

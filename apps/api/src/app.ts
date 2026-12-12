@@ -1,28 +1,19 @@
 import { createHmac } from "node:crypto";
 import type {
-  AgentContextStrategy,
   AgentRuntime,
   BillingProvider,
-  BrowserProvider,
-  ConnectorProvider,
   JobPublisher,
-  ManagedConnectorProvider,
   MessagingSurface,
   NotificationProvider,
-  RealtimeFanout,
   SandboxProvider,
   TransactionalEmailProvider,
-  WebProvider,
 } from "@rakazo/adapter-kit";
 import type {
   ComposioProvider,
   ConnectorRegistry,
+  ConnectorRuntimeOverrides,
   createRunExecutor,
-  PluginRepoFetcher,
-  PluginTextReader,
-  RemoteConnectorDependencies,
   RunRuntimeEnv,
-  UserDeviceGateway,
 } from "@rakazo/adapters";
 import {
   BillingEmulator,
@@ -84,7 +75,6 @@ import {
   parsePositiveInteger,
   runAsSystem,
 } from "@rakazo/db";
-import type { Logger } from "@rakazo/logging";
 import {
   bestEffort,
   createServiceLogger,
@@ -99,6 +89,8 @@ import { cors } from "hono/cors";
 import { finishStalledOrganizationDeletions } from "./account/account-deletion.js";
 import { mountAccountImportRoute } from "./account/account-import.js";
 import { mountExportRoutes } from "./account/export-routes.js";
+import type { CreateAppSettings } from "./app-overrides.js";
+import { mountAccountEmailRoutes } from "./auth/account-email.js";
 import { mountAuthCapabilities } from "./auth/auth-capabilities.js";
 import {
   authLibraryLogger,
@@ -106,6 +98,7 @@ import {
   withAuthLibraryFailures,
 } from "./auth/auth-library-failures.js";
 import { scimDirectory } from "./auth/directory-route.js";
+import { mountRegistrationInvitationRoutes } from "./auth/registration-invitations.js";
 import { preventSessionResponseCaching, requestSessions } from "./auth/request-session.js";
 import { createAuthResponseAudit } from "./auth/security-audit.js";
 import { accountLifecycleHooks } from "./auth/session-hooks.js";
@@ -130,7 +123,6 @@ import { mountEmailInboundRoute } from "./email/email-inbound.js";
 import { lifecycleEmailScheduler } from "./email/lifecycle-email.js";
 import { marketingEmailRoutes, sendWelcomeEmail } from "./email/marketing-email.js";
 import { sendReferralEmails } from "./email/referral-email.js";
-import type { AppEnv } from "./env.js";
 import { loadEnv, withEnvOverrides } from "./env.js";
 import { mountAppAssociation } from "./http/app-association.js";
 import type { AppLifecycle } from "./http/app-lifecycle.js";
@@ -192,41 +184,15 @@ export interface AppHandles extends AppLifecycle {
   warmPluginMarketplace: () => Promise<void>;
 }
 
+type CreateAppOverrides = CreateAppSettings &
+  Pick<ConnectorRuntimeOverrides, "composio" | "pipedream">;
+
 // Startup and everything it schedules (pollers, team chat, the in-memory job
 // queue, retries) runs across tenants. Requests start without a context and get
 // one per route: tenant for signed-in procedures, system for auth and webhooks.
 export function createApp(overrides: CreateAppOverrides = {}): Promise<AppHandles> {
   return runAsSystem("api startup and background work", () => buildApp(overrides));
 }
-
-type CreateAppOverrides = Partial<AppEnv> & {
-  prisma?: PrismaClient;
-  realtime?: RealtimeFanout;
-  sandbox?: SandboxProvider;
-  composio?: ComposioProvider;
-  /** Test-only connector providers registered beside the configured ones. */
-  connectors?: ConnectorProvider[];
-  pipedream?: ManagedConnectorProvider;
-  messaging?: MessagingSurface;
-  email?: TransactionalEmailProvider;
-  notifications?: NotificationProvider;
-  billing?: BillingProvider;
-  remoteConnectors?: RemoteConnectorDependencies;
-  pluginRepoFetcher?: PluginRepoFetcher;
-  pluginMarketplaceRead?: PluginTextReader;
-  modelConnectionFetch?: typeof fetch;
-  logger?: Logger;
-  runtime?: AgentRuntime;
-  contextStrategy?: AgentContextStrategy;
-  /** Test-only stand-in for desktops connected to this server. */
-  userDevices?: UserDeviceGateway;
-  /** Test-only present moment the agent is told. */
-  now?: () => Date;
-  /** Test-only web search and fetch. */
-  web?: WebProvider;
-  /** Test-only page browser. */
-  browser?: BrowserProvider;
-};
 
 async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
   const {
@@ -781,6 +747,15 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
   });
   app.use("*", sendRenewedCookies);
   preventSessionResponseCaching(app);
+  mountAccountEmailRoutes(app, {
+    env,
+    auth,
+    prisma,
+    email,
+    readSession,
+    deviceSessions,
+    onEmailError,
+  });
   mountAppAssociation(app, env);
   if (localEmailEmulator && env.nodeEnv === "development") {
     app.get(
@@ -832,6 +807,13 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
       afterSpaceDeparture({ ...departureDeps, meetingCalendar }, actor, departure),
   });
   mountAuthCapabilities(app, { env, auth, email, billing, prisma });
+  mountRegistrationInvitationRoutes(app, {
+    prisma,
+    auth,
+    env,
+    email,
+    readSession,
+  });
   app.on(["GET", "POST"], "/api/auth/*", async (c) => {
     const path = new URL(c.req.url).pathname.replace("/api/auth", "");
     if (isBlockedAuthPath(path)) {

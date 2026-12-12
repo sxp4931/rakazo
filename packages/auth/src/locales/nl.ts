@@ -67,4 +67,22 @@ export const NL_MESSAGES: Record<string, string> = {
     "{inviter} heeft je uitgenodigd om lid te worden van {space} op Rakazo.",
   "Join {space}": "Word lid van {space}",
   "This invitation expires in 7 days.": "Deze uitnodiging verloopt over 7 dagen.",
+  "Your Rakazo email change code": "Je Rakazo-code voor het wijzigen van je e-mailadres",
+  "Enter this code in Settings to confirm your new email address:":
+    "Voer deze code in Instellingen in om je nieuwe e-mailadres te bevestigen:",
+  "This code expires in fifteen minutes. If you did not ask to change your email, ignore this email; your address stays the same.":
+    "Deze code verloopt over vijftien minuten. Heb je niet gevraagd om je e-mailadres te wijzigen, negeer dan dit bericht; je adres blijft hetzelfde.",
+  "A request to change your Rakazo email": "Verzoek om je Rakazo-e-mailadres te wijzigen",
+  "Someone asked to change the email address on your Rakazo account to {email}.":
+    "Iemand heeft gevraagd om het e-mailadres van je Rakazo-account te wijzigen in {email}.",
+  "The change completes only after the code sent to the new address is entered. If this was not you, sign in to Settings, cancel the pending change, and change your password.":
+    "De wijziging is pas voltooid nadat de code die naar het nieuwe adres is gestuurd, is ingevoerd. Was jij dit niet, meld je dan aan bij Instellingen, annuleer de openstaande wijziging en wijzig je wachtwoord.",
+  "This notice does not authorize any change by itself.":
+    "Deze melding machtigt op zichzelf geen enkele wijziging.",
+  "You are invited to Rakazo": "Je bent uitgenodigd voor Rakazo",
+  "An administrator invited you to create a Rakazo account.":
+    "Een beheerder heeft je uitgenodigd om een Rakazo-account aan te maken.",
+  "Enter this code on the invitation page:": "Voer deze code in op de uitnodigingspagina:",
+  "This code expires in 24 hours. If you were not expecting this invitation, ignore this email.":
+    "Deze code verloopt over 24 uur. Als je deze uitnodiging niet verwachtte, negeer dan deze e-mail.",
 };

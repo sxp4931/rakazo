@@ -50,6 +50,22 @@ dbTests("operator model credit caps", () => {
   const reserve = (usd: number, organizationId = organizations[0]!, callId = randomUUID()) =>
     reserveModelCredits(prisma, organizationId, usd, { userId, callId });
 
+  it("serializes a first cap assignment with an in-flight reservation", async () => {
+    const [reservation] = await Promise.allSettled([
+      reserve(2),
+      setModelCreditCap(prisma, userId, 1_000_000n),
+    ]);
+    const status = await modelCreditCapStatus(prisma, userId);
+    if (reservation.status === "fulfilled") {
+      // The reservation won the row lock first; the cap counts its committed hold.
+      expect(status.committedMicros).toBe(2_000_000n);
+      await expect(reserve(0.000001)).rejects.toThrow(MODEL_CREDIT_CAP_REACHED_ERROR);
+    } else {
+      // The cap won; the reservation read the locked row and refused.
+      expect(status.committedMicros).toBe(0n);
+    }
+  });
+
   it("allows normal uncapped use and counts prior usage against a newly set ceiling", async () => {
     const call = await reserve(3);
     await settleModelCredits(prisma, call, 1.5);
@@ -153,5 +169,11 @@ dbTests("operator model credit caps", () => {
       where: { userId, kind: "usage_cap_changed" },
     });
     expect(audit.details).toEqual({ previousMicros: null, capMicros: "0", by: "operator" });
+    await setModelCreditCap(prisma, userId, 1_000_000n, "admin-1");
+    const latest = await prisma.billingAuditEvent.findFirstOrThrow({
+      where: { userId, kind: "usage_cap_changed" },
+      orderBy: { createdAt: "desc" },
+    });
+    expect(latest.details).toMatchObject({ capMicros: "1000000", by: "admin-1" });
   });
 });

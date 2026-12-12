@@ -66,4 +66,22 @@ export const IT_MESSAGES: Record<string, string> = {
     "{inviter} ti ha invitato a unirti a {space} su Rakazo.",
   "Join {space}": "Unisciti a {space}",
   "This invitation expires in 7 days.": "Questo invito scade tra 7 giorni.",
+  "Your Rakazo email change code": "Il tuo codice per cambiare l'e-mail di Rakazo",
+  "Enter this code in Settings to confirm your new email address:":
+    "Inserisci questo codice nelle Impostazioni per confermare il tuo nuovo indirizzo e-mail:",
+  "This code expires in fifteen minutes. If you did not ask to change your email, ignore this email; your address stays the same.":
+    "Questo codice scade tra quindici minuti. Se non hai chiesto di cambiare l'e-mail, ignora questo messaggio; il tuo indirizzo resta invariato.",
+  "A request to change your Rakazo email": "Richiesta di modifica della tua e-mail Rakazo",
+  "Someone asked to change the email address on your Rakazo account to {email}.":
+    "Qualcuno ha chiesto di cambiare l'indirizzo e-mail del tuo account Rakazo in {email}.",
+  "The change completes only after the code sent to the new address is entered. If this was not you, sign in to Settings, cancel the pending change, and change your password.":
+    "La modifica si completa solo dopo l'inserimento del codice inviato al nuovo indirizzo. Se non sei stato tu, accedi alle Impostazioni, annulla la modifica in sospeso e cambia la password.",
+  "This notice does not authorize any change by itself.":
+    "Questo avviso non autorizza alcuna modifica da solo.",
+  "You are invited to Rakazo": "Sei invitato a Rakazo",
+  "An administrator invited you to create a Rakazo account.":
+    "Un amministratore ti ha invitato a creare un account Rakazo.",
+  "Enter this code on the invitation page:": "Inserisci questo codice nella pagina dell'invito:",
+  "This code expires in 24 hours. If you were not expecting this invitation, ignore this email.":
+    "Questo codice scade tra 24 ore. Se non aspettavi questo invito, ignora questa e-mail.",
 };

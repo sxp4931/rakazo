@@ -144,17 +144,32 @@ export function createSourceUpdater(config: SourceUpdaterConfig) {
 
   async function preview(): Promise<SourceUpdateCandidate> {
     const checkout = await inspectCheckout(config.deployDir, git);
-    if (!checkout.ok) return checkout.preview;
+    if (!checkout.ok) {
+      await bestEffort("invalidate the source update digest", invalidateDigest());
+      return checkout.preview;
+    }
     try {
       return await withCandidate(candidateOptions(), async (_directory, candidateGit) => {
         const plan = await planFor(candidateGit, checkout);
+        let result = plan.preview;
+        if (result.status === "available") {
+          result = await previewConflicts(candidateGit, plan, config.model !== undefined);
+          if (result.status === "unavailable") {
+            await invalidateDigest();
+            return result;
+          }
+        }
+        // A verified plan keeps its counts even when the update itself is blocked, such as by a
+        // shallow backup; officialHead is only set once the comparison was proven.
         if (plan.officialHead) {
           await refreshDigest(candidateGit, plan.officialHead, checkout.currentCommit);
+        } else {
+          await invalidateDigest();
         }
-        if (plan.preview.status !== "available") return plan.preview;
-        return previewConflicts(candidateGit, plan, config.model !== undefined);
+        return result;
       });
     } catch (error) {
+      await bestEffort("invalidate the source update digest", invalidateDigest());
       getLogger().error("source update check failed", error);
       return unavailable(
         withDetail("The update check failed.", error instanceof Error ? error.message : ""),
@@ -194,7 +209,10 @@ export function createSourceUpdater(config: SourceUpdaterConfig) {
       previous: digest,
       now: now(),
     });
-    if (!collected) return;
+    if (!collected) {
+      await invalidateDigest();
+      return;
+    }
     digest = collected.digest;
     await persist();
     const { model } = config;
@@ -214,6 +232,13 @@ export function createSourceUpdater(config: SourceUpdaterConfig) {
       .finally(() => {
         summarizing = null;
       });
+  }
+
+  /** Stale counts must not outlive a check that could not compare the source histories. */
+  async function invalidateDigest() {
+    if (digest === null) return;
+    digest = null;
+    await persist();
   }
 
   /** Accepts a reviewed update and runs it; `done` settles when the run has finished. */
@@ -433,11 +458,12 @@ export function createSourceUpdater(config: SourceUpdaterConfig) {
   ) {
     await assertHead(current);
     const changes = await localChanges(git);
-    if (
-      changes === null ||
-      changes.length > 0 ||
-      (await git(["rev-parse", "--verify", "MERGE_HEAD"])).ok
-    ) {
+    if (changes === null) {
+      throw new Error(
+        "The source checkout could not be read before activation. Check that the service account can read the Git index, then check again.",
+      );
+    }
+    if (changes.length > 0 || (await git(["rev-parse", "--verify", "MERGE_HEAD"])).ok) {
       throw new Error(
         "The checkout changed during the candidate build. Review the local changes and check again.",
       );
@@ -473,7 +499,12 @@ export function createSourceUpdater(config: SourceUpdaterConfig) {
     }
     await assertHead(mergeCommit);
     const after = await localChanges(git);
-    if (after === null || after.length > 0) {
+    if (after === null) {
+      throw new Error(
+        "The source checkout could not be read after activation. Check that the service account can read the Git index, then check again.",
+      );
+    }
+    if (after.length > 0) {
       throw new Error("Local files changed as the prepared source revision was activated.");
     }
     for (const [step, args] of [

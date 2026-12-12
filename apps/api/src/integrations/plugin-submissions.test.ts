@@ -178,11 +178,14 @@ function routes(
   prisma: never,
   email = new EmailEmulator(),
   clientIp: () => string = () => "203.0.113.7",
+  admin: { adminEmails: string[]; adminUserId?: string } = {
+    adminEmails: ["admin@example.test"],
+  },
 ) {
   const app = pluginSubmissionRoutes({
     prisma,
     email,
-    env: { adminEmails: ["admin@example.test"], webOrigin: "https://app.example.test" },
+    env: { ...admin, webOrigin: "https://app.example.test" },
     clientIp,
     onEmailError: (error) => {
       throw error;
@@ -345,6 +348,26 @@ describe("public plugin submissions", () => {
     const admin = email.sent.find((message) => message.to === "admin@example.test")!;
     expect(admin.subject).toContain(valid.name);
     expect(admin.text).toContain("https://app.example.test/admin/plugins");
+  });
+
+  it("notifies the stable admin's address instead of the legacy list", async () => {
+    const { prisma } = fakePrisma([
+      { id: "admin-1", email: "stable-admin@example.test", emailVerified: true },
+    ]);
+    const { submit, email } = routes(prisma, new EmailEmulator(), undefined, {
+      adminEmails: ["legacy-admin@example.test"],
+      adminUserId: "admin-1",
+    });
+
+    expect((await submit(valid)).status).toBe(201);
+    await vi.waitFor(() =>
+      expect(
+        email.sent.filter((message) => message.to === "stable-admin@example.test"),
+      ).toHaveLength(1),
+    );
+    expect(email.sent.filter((message) => message.to === "legacy-admin@example.test")).toHaveLength(
+      0,
+    );
   });
 
   it("updates a pending submission for the same repository instead of queueing it twice", async () => {

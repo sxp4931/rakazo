@@ -7,14 +7,29 @@ import type {
   ConnectionCatalogItem,
 } from "@rakazo/contracts";
 import { isBotTemplateChanged } from "@rakazo/contracts";
+import type { BotTemplateSearchHit } from "@rakazo/core";
 import {
   botTemplateApps,
   botTemplateInstructionsText,
+  botTemplateSearchTerms,
   botTemplateSkillText,
   formatCron,
+  highlightBotTemplateText,
+  searchBotTemplates,
 } from "@rakazo/core";
 import { cronLabels } from "@rakazo/i18n/cron";
-import { Button, SectionHeading, Spinner } from "@rakazo/ui-web";
+import {
+  Badge,
+  Button,
+  Empty,
+  EmptyContent,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+  ListSearchInput,
+  SectionHeading,
+  Spinner,
+} from "@rakazo/ui-web";
 import { useQuery } from "@tanstack/react-query";
 import type { LucideIcon } from "lucide-react";
 import {
@@ -26,11 +41,13 @@ import {
   GitPullRequest,
   Inbox,
   LayoutTemplate,
+  Plug,
   ScrollText,
+  Search,
   Sun,
   Telescope,
 } from "lucide-react";
-import { useId, useState } from "react";
+import { useDeferredValue, useId, useMemo, useState } from "react";
 import { useSave, useSpaceQueries } from "../../lib/query/query";
 import { errorDetails } from "../../lib/query/user-error";
 import { ErrorNotice } from "../ErrorNotice";
@@ -78,6 +95,53 @@ function Sample({ text }: { text: string }) {
   );
 }
 
+/** Plain React text with the searched words marked, so a template cannot inject markup. */
+function HighlightedText({ text, terms }: { text: string; terms: string[] }) {
+  return (
+    <>
+      {highlightBotTemplateText(text, terms).map((part, index) =>
+        part.match ? (
+          <mark key={index} className="rounded-sm bg-accent px-0.5 text-foreground">
+            {part.text}
+          </mark>
+        ) : (
+          <span key={index}>{part.text}</span>
+        ),
+      )}
+    </>
+  );
+}
+
+/** The schedule and apps a template works with, before opening it. */
+function TemplateCapabilities({
+  template,
+  catalog,
+}: {
+  template: BotTemplateListing;
+  catalog: ConnectionCatalogItem[];
+}) {
+  const { i18n } = useLingui();
+  const apps = botTemplateApps(template, catalog).map((app) => app.name);
+  const cron = template.routines[0]?.crons[0];
+  if (!cron && apps.length === 0) return null;
+  return (
+    <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-caption text-muted-foreground">
+      {cron ? (
+        <span className="inline-flex min-w-0 items-center gap-1.5">
+          <Clock size={13} aria-hidden />
+          <span className="truncate">{formatCron(cron, cronLabels(i18n.locale))}</span>
+        </span>
+      ) : null}
+      {apps.length ? (
+        <span className="inline-flex min-w-0 items-center gap-1.5">
+          <Plug size={13} aria-hidden />
+          <span className="truncate">{apps.join(", ")}</span>
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
 /** Ready-made bots. Creating one opens it; its routines stay paused until the user turns them on. */
 export function BotTemplatesDialog({
   onClose,
@@ -93,7 +157,31 @@ export function BotTemplatesDialog({
   // Read afresh each time it opens: a template's bot may have been made or deleted since.
   const templates = useQuery({ ...queries.bots.templates.queryOptions(), staleTime: 0 });
   const [openId, setOpenId] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const deferredQuery = useDeferredValue(query.trim());
+  const terms = useMemo(() => botTemplateSearchTerms(deferredQuery), [deferredQuery]);
+  const localized = useMemo(
+    () =>
+      (templates.data ?? []).map((template) => {
+        const text = copy(template);
+        return { ...template, name: text.name, summary: text.summary, sample: text.sample };
+      }),
+    [templates.data, copy],
+  );
+  const hits = searchBotTemplates(localized, deferredQuery);
+  const catalog = useQuery({
+    ...queries.connections.catalog.queryOptions({ input: {} }),
+    enabled: Boolean(templates.data?.some((template) => template.apps.length)),
+  });
   const open = templates.data?.find((template) => template.id === openId);
+
+  function searchLabel(hit: BotTemplateSearchHit): { group: string; title?: string } | null {
+    if (hit.field === "description") return { group: t`Description` };
+    if (hit.field === "instructions") return { group: t`Instructions` };
+    if (hit.field === "skill") return { group: t`Skills`, title: hit.title ?? undefined };
+    if (hit.field === "routine") return { group: t`Routines`, title: hit.title ?? undefined };
+    return null;
+  }
 
   function content() {
     if (templates.error)
@@ -119,14 +207,16 @@ export function BotTemplatesDialog({
           onChanged={() => void templates.refetch()}
         />
       );
-    const builtIn = templates.data.filter((template) => !template.community);
-    const shared = templates.data.filter((template) => template.community);
-    const grid = (list: BotTemplateListing[], group: string) => (
+    const builtIn = hits.filter((hit) => !hit.template.community);
+    const shared = hits.filter((hit) => hit.template.community);
+    const grid = (list: BotTemplateSearchHit[], group: string) => (
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        {list.map((template, index) => {
-          const { name, summary, sample } = copy(template);
+        {list.map((hit, index) => {
+          const { template } = hit;
+          const { name, summary, sample } = template;
           const titleId = `${cardId}-${group}-${index}-title`;
           const summaryId = `${cardId}-${group}-${index}-summary`;
+          const label = terms.length ? searchLabel(hit) : null;
           return (
             <button
               key={template.id}
@@ -144,20 +234,34 @@ export function BotTemplatesDialog({
                     id={titleId}
                     className="block truncate text-body-lg font-medium text-foreground"
                   >
-                    {name}
+                    {terms.length ? <HighlightedText text={name} terms={terms} /> : name}
                   </span>
                   <span
                     id={summaryId}
                     className="block truncate text-body-sm text-muted-foreground"
                   >
-                    {summary}
+                    {terms.length ? <HighlightedText text={summary} terms={terms} /> : summary}
                   </span>
                 </span>
               </span>
+              <TemplateCapabilities template={template} catalog={catalog.data ?? []} />
               {/* A glimpse of the example; the template's page shows all of it. */}
               {sample ? (
                 <span className="block h-40 overflow-hidden rounded-xl border border-border/60 bg-background px-3.5 py-2.5 text-body-sm mask-b-from-60%">
                   <TemplateMarkdown text={sample} />
+                </span>
+              ) : null}
+              {terms.length && hit.snippet && label ? (
+                <span
+                  className="block line-clamp-2 text-body-sm text-muted-foreground/80"
+                  dir="auto"
+                >
+                  <span className="font-medium text-muted-foreground">
+                    {label.group}
+                    {label.title ? <span className="ms-1 font-normal">{label.title}</span> : null}
+                  </span>
+                  {": "}
+                  <HighlightedText text={hit.snippet} terms={terms} />
                 </span>
               ) : null}
             </button>
@@ -165,16 +269,56 @@ export function BotTemplatesDialog({
         })}
       </div>
     );
-    if (!shared.length) return grid(builtIn, "built-in");
     return (
-      <div className="space-y-7">
-        {grid(builtIn, "built-in")}
-        <section className="space-y-2" data-testid="community-bot-templates">
-          <SectionHeading className="px-1">
-            <Trans>Shared on this server</Trans>
-          </SectionHeading>
-          {grid(shared, "shared")}
-        </section>
+      <div className="space-y-5">
+        <ListSearchInput
+          query={query}
+          setQuery={setQuery}
+          label={t`Search bots`}
+          placeholder={t`Search bots`}
+          type="search"
+        />
+        {hits.length === 0 ? (
+          <Empty className="py-10">
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <Search aria-hidden />
+              </EmptyMedia>
+              <EmptyTitle>
+                <Trans>No matching bots</Trans>
+              </EmptyTitle>
+            </EmptyHeader>
+            <EmptyContent>
+              <Button variant="secondary" size="sm" onClick={() => setQuery("")}>
+                <Trans>Clear</Trans>
+              </Button>
+            </EmptyContent>
+          </Empty>
+        ) : (
+          <div className="space-y-7">
+            {builtIn.length ? (
+              <section className="space-y-2">
+                <SectionHeading className="px-1">
+                  <Trans>Built-in</Trans>
+                </SectionHeading>
+                {grid(builtIn, "built-in")}
+              </section>
+            ) : null}
+            {shared.length ? (
+              <section className="space-y-2" data-testid="community-bot-templates">
+                <div className="flex items-center gap-2 px-1">
+                  <SectionHeading>
+                    <Trans>Shared on this server</Trans>
+                  </SectionHeading>
+                  <Badge variant="outline">
+                    <Trans>Approved</Trans>
+                  </Badge>
+                </div>
+                {grid(shared, "shared")}
+              </section>
+            ) : null}
+          </div>
+        )}
       </div>
     );
   }

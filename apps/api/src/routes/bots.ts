@@ -529,6 +529,27 @@ export function botsRoutes(ctx: RouterContext) {
         });
         return repos.getBotView(context.actor, input.botId);
       }),
+      restoreConfig: authed.bots.restoreConfig.handler(async ({ context, input }) => {
+        const bot = await repos.getBot(context.actor, input.botId);
+        await assertCanChangeBot(deps.prisma, context.actor, bot);
+        if (!bot.thread) throw new IsolationError();
+        await commitBotUpdate({
+          actor: context.actor,
+          prisma: deps.prisma,
+          notify: (threadId, seq) => deps.events.notify(threadId, seq),
+          spaceId: context.actor.spaceId,
+          threadId: bot.thread.id,
+          botId: bot.id,
+          data: {},
+          emitBotUpdated: true,
+          configRestore: {
+            versionId: input.versionId,
+            expectedConfigRevision: input.expectedConfigRevision,
+          },
+          configReason: "Restore",
+        });
+        return repos.getBotView(context.actor, input.botId);
+      }),
       setComputer: authed.bots.setComputer.handler(async ({ context, input }) => {
         const { bot, switched } = await switchBotComputer(
           { ...deps, repos },

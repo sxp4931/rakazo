@@ -19,6 +19,8 @@ test("a bot template previews what it adds, then creates a bot with a paused rou
   await expect(briefing.getByText("Needs you", { exact: true })).toBeVisible();
   await dialog.getByRole("button", { name: "Close bot templates", exact: true }).focus();
   await page.keyboard.press("Tab");
+  await expect(dialog.getByRole("searchbox", { name: "Search bots" })).toBeFocused();
+  await page.keyboard.press("Tab");
   await expect(briefing).toBeFocused();
   await captureScreenshot(page, testInfo, "bot-templates");
 

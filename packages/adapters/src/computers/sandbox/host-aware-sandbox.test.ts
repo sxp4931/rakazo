@@ -9,6 +9,7 @@ import { DockerSandboxProvider } from "../../providers/computer/docker/docker-sa
 import { FakeSandboxProvider } from "../../providers/computer/fake/fake-sandbox.js";
 import { HostComputerSandbox } from "../host/host-computer-sandbox.js";
 import { ComputerBrowserProvider } from "../screens/computer-browser.js";
+import { ConfiguredSandbox } from "./configured-sandbox.js";
 import { createRunSandbox, HostAwareSandbox } from "./host-aware-sandbox.js";
 
 const ctx = {
@@ -39,6 +40,63 @@ describe("host-aware sandbox", () => {
       "requires the desktop app",
     );
     expect(provision).not.toHaveBeenCalled();
+  });
+
+  it("ignores saved provider overrides under the multiuser profile", async () => {
+    vi.stubEnv("RAKAZO_MULTIUSER_HOSTING", "true");
+    try {
+      const sandbox = await createRunSandbox("kubernetes", {
+        prisma: {
+          deploymentSettings: {
+            findUnique: vi.fn(async () => ({
+              computerProvider: "e2b",
+              computerProviderCipher: "saved",
+            })),
+          },
+        } as unknown as PrismaClient,
+        secrets: { load: vi.fn(async () => "{}") } as never,
+      });
+      expect(sandbox).not.toBeInstanceOf(ConfiguredSandbox);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("refuses a non-Kubernetes runtime provider under the multiuser profile", async () => {
+    vi.stubEnv("RAKAZO_MULTIUSER_HOSTING", "true");
+    try {
+      await expect(createRunSandbox("docker", {})).rejects.toThrow(/only kubernetes is supported/);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("refuses legacy computer refs before exec, screen or provision", async () => {
+    vi.stubEnv("RAKAZO_MULTIUSER_HOSTING", "true");
+    try {
+      const sandbox = await createRunSandbox("kubernetes", {});
+      const legacy = { id: "old", botId: "bot", kind: "e2b", providerRef: "bx_legacy" };
+      await expect(
+        (async () => {
+          for await (const _event of sandbox.execute(legacy, { argv: ["echo", "no"] }, ctx)) {
+          }
+        })(),
+      ).rejects.toThrow(/refuses e2b/);
+      expect(() => sandbox.connectScreen(legacy, {} as never, ctx)).toThrow(/refuses e2b/);
+      expect(() =>
+        sandbox.provision(
+          {
+            botId: "bot",
+            homePath: "/unused",
+            providerKind: "desktop",
+            providerRef: "legacy",
+          },
+          ctx,
+        ),
+      ).toThrow(/refuses desktop/);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("refuses an old host reference once the deployment switches back to Docker", async () => {

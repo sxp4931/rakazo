@@ -187,6 +187,12 @@ export default function Profile() {
             dimmed={namePending}
             onPress={editName}
           />
+          <SettingsRow
+            accessible
+            title={t`Email`}
+            value={me?.email ?? undefined}
+            detail={t`Change your email in Settings on the web.`}
+          />
         </SettingsGroup>
 
         {(security?.sso && !security.ssoLinked) ||

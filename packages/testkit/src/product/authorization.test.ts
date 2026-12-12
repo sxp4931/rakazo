@@ -397,6 +397,9 @@ describeWithDatabase("API authorization and resource isolation", () => {
       ["models/disconnect"],
       ["models/deployment/get"],
       ["models/deployment/update", { provider: null }],
+      ["modelCreditCap/status", { email: "nobody@example.test" }],
+      ["modelCreditCap/set", { email: "nobody@example.test", capMicros: 1 }],
+      ["modelCreditCap/clear", { email: "nobody@example.test" }],
       ["mcp/defaultClients/get"],
       [
         "mcp/defaultClients/save",
@@ -532,6 +535,7 @@ describeWithDatabase("API authorization and resource isolation", () => {
       ["bots/reviewTemplateShare", { id: "missing-share", decision: "approve" }],
       ["bots/reorder"],
       ["bots/restoreInstructions"],
+      ["bots/restoreConfig"],
       ["bots/setComputer"],
       ["bots/rotateWebhookSecret"],
       ["bots/ensureWebhookSecret", { botId: "missing-bot" }],

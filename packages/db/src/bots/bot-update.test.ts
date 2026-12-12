@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type * as Events from "../threads/events.js";
 
 vi.mock("../threads/events.js", async (importOriginal) => ({
@@ -7,8 +7,11 @@ vi.mock("../threads/events.js", async (importOriginal) => ({
 }));
 vi.mock("./bot-instructions.js", () => ({ writeBotInstructions: vi.fn() }));
 
+import { botConfigRevision, botConfigSnapshot } from "./bot-config-history.js";
 import { writeBotInstructions } from "./bot-instructions.js";
 import { botProfileLabelsChanged, commitBotUpdate } from "./bot-update.js";
+
+beforeEach(() => vi.clearAllMocks());
 
 describe("botProfileLabelsChanged", () => {
   it("is true when name, description, or color is present", () => {
@@ -137,8 +140,22 @@ describe("commitBotUpdate", () => {
       name: "SEO Strategist",
       description: "Helps with keyword research",
     };
-    const botUpdate = vi.fn().mockResolvedValue(updated);
-    const tx = { $queryRaw: vi.fn().mockResolvedValue([]), bot: { update: botUpdate } };
+    const bot = {
+      id: "bot-1",
+      name: "Old name",
+      description: "",
+      notifyOnFinish: true,
+      autoSpeak: false,
+      configHistory: [] as unknown[],
+    };
+    const botUpdate = vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
+      Object.assign(bot, data);
+      return updated;
+    });
+    const tx = {
+      $queryRaw: vi.fn().mockResolvedValue([]),
+      bot: { findUniqueOrThrow: vi.fn(async () => bot), update: botUpdate },
+    };
     const transaction = vi.fn(async (run: (client: typeof tx) => Promise<unknown>) => run(tx));
     const notify = vi.fn().mockResolvedValue(undefined);
     const appendEvent = vi.fn().mockResolvedValue({ seq: 9 });
@@ -163,8 +180,19 @@ describe("commitBotUpdate", () => {
     ).resolves.toEqual(updated);
 
     expect(transaction).toHaveBeenCalledOnce();
-    expect(botUpdate).toHaveBeenCalledOnce();
-    expect(tx.$queryRaw).toHaveBeenCalledOnce();
+    expect(botUpdate).toHaveBeenCalledTimes(2);
+    expect(bot.configHistory).toEqual([
+      expect.objectContaining({
+        config: {
+          name: "Old name",
+          description: "",
+          notifyOnFinish: true,
+          autoSpeak: false,
+        },
+        reason: "Manual edit",
+      }),
+    ]);
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(2);
     expect(tx.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
       botUpdate.mock.invocationCallOrder[0] ?? 0,
     );
@@ -185,10 +213,19 @@ describe("commitBotUpdate", () => {
 
   it("fails the whole update when the durable event write fails", async () => {
     const appendEvent = vi.fn().mockRejectedValue(new Error("event store unavailable"));
+    const bot = {
+      id: "bot-1",
+      name: "Old",
+      description: "",
+      notifyOnFinish: true,
+      autoSpeak: false,
+      configHistory: [] as unknown[],
+    };
     const transaction = vi.fn(async (run: (client: unknown) => Promise<unknown>) =>
       run({
         $queryRaw: vi.fn().mockResolvedValue([]),
         bot: {
+          findUniqueOrThrow: vi.fn(async () => bot),
           update: vi.fn().mockResolvedValue({
             id: "bot-1",
             name: "SEO",
@@ -330,19 +367,112 @@ describe("commitBotUpdate", () => {
     expect(appendEvent).not.toHaveBeenCalled();
     expect(update).toHaveBeenCalledOnce();
   });
+
+  it("rechecks private bot access under the transaction lock before restoring", async () => {
+    const tx = {
+      $queryRaw: vi
+        .fn()
+        .mockResolvedValueOnce([{ id: "thread-1" }])
+        .mockResolvedValueOnce([{ userId: "bob", conversationMode: "private" }]),
+      spaceMember: { findUnique: vi.fn().mockResolvedValue({ role: "member" }) },
+      bot: { update: vi.fn() },
+    };
+    await expect(
+      commitBotUpdate({
+        prisma: {
+          $transaction: async (run: (client: typeof tx) => Promise<unknown>) => run(tx),
+        } as never,
+        notify: vi.fn(),
+        actor: { spaceId: "space-1", userId: "carol" },
+        spaceId: "space-1",
+        threadId: "thread-1",
+        botId: "bot-1",
+        data: {},
+        emitBotUpdated: true,
+        configRestore: { versionId: "version-1", expectedConfigRevision: "a".repeat(64) },
+      }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(tx.bot.update).not.toHaveBeenCalled();
+  });
+
+  it("restores a safe profile in the locked transaction and publishes bot.updated", async () => {
+    const bot = {
+      id: "bot-1",
+      name: "Old",
+      description: "",
+      notifyOnFinish: true,
+      autoSpeak: false,
+      configHistory: [
+        {
+          id: "version-1",
+          config: { name: "Restored", description: "", notifyOnFinish: true, autoSpeak: false },
+          reason: "Manual edit",
+          createdAt: "2026-01-01T00:00:00.000Z",
+        },
+      ],
+    };
+    const update = vi.fn().mockResolvedValue({ id: "bot-1", name: "Restored", description: "" });
+    const tx = {
+      $queryRaw: vi.fn().mockResolvedValue([]),
+      bot: { findUniqueOrThrow: vi.fn(async () => bot), update },
+    };
+    const appendEvent = vi.fn().mockResolvedValue({ seq: 3 });
+    const notify = vi.fn().mockResolvedValue(undefined);
+
+    await commitBotUpdate(
+      {
+        prisma: {
+          $transaction: async (run: (client: typeof tx) => Promise<unknown>) => run(tx),
+        } as never,
+        notify,
+        spaceId: "space-1",
+        threadId: "thread-1",
+        botId: "bot-1",
+        data: {},
+        emitBotUpdated: true,
+        configRestore: {
+          versionId: "version-1",
+          expectedConfigRevision: botConfigRevision(botConfigSnapshot(bot)),
+        },
+        configReason: "Restore",
+      },
+      appendEvent,
+    );
+
+    expect(update.mock.calls[0]?.[0]).toMatchObject({
+      data: { name: "Restored", description: "", notifyOnFinish: true, autoSpeak: false },
+    });
+    expect(appendEvent).toHaveBeenCalledWith(tx, expect.objectContaining({ type: "bot.updated" }));
+    expect(notify).toHaveBeenCalledWith("thread-1", 3);
+  });
 });
 
 it("normalizes generated name tokens before updating a bot", async () => {
   const update = vi.fn().mockResolvedValue({ id: "bot-1", name: "Bot", description: "" });
-  await commitBotUpdate({
-    prisma: { bot: { update } } as never,
-    notify: vi.fn(),
-    spaceId: "space-1",
-    threadId: "thread-1",
-    botId: "bot-1",
-    data: { name: "__TestTok1__" },
-    emitBotUpdated: false,
-  });
+  const bot = {
+    id: "bot-1",
+    name: "Bot",
+    description: "",
+    notifyOnFinish: true,
+    autoSpeak: false,
+    configHistory: [] as unknown[],
+  };
+  const tx = {
+    $queryRaw: vi.fn().mockResolvedValue([]),
+    bot: { findUniqueOrThrow: vi.fn(async () => bot), update },
+  };
+  await commitBotUpdate(
+    {
+      prisma: { $transaction: async (run: (client: typeof tx) => unknown) => run(tx) } as never,
+      notify: vi.fn().mockResolvedValue(undefined),
+      spaceId: "space-1",
+      threadId: "thread-1",
+      botId: "bot-1",
+      data: { name: "__TestTok1__" },
+      emitBotUpdated: false,
+    },
+    vi.fn().mockResolvedValue({ seq: 1 }),
+  );
   expect(update).toHaveBeenCalledWith(expect.objectContaining({ data: { name: "" } }));
 });
 
@@ -350,21 +480,44 @@ it("preserves readable numbered bot names on writes", async () => {
   const update = vi
     .fn()
     .mockResolvedValue({ id: "bot-1", name: "CustomerSupportBot2026", description: "" });
-  await commitBotUpdate({
-    prisma: { bot: { update } } as never,
-    notify: vi.fn(),
-    spaceId: "space-1",
-    threadId: "thread-1",
-    botId: "bot-1",
-    data: { name: "CustomerSupportBot2026" },
-    emitBotUpdated: false,
-  });
+  const bot = {
+    id: "bot-1",
+    name: "Old",
+    description: "",
+    notifyOnFinish: true,
+    autoSpeak: false,
+    configHistory: [] as unknown[],
+  };
+  const tx = {
+    $queryRaw: vi.fn().mockResolvedValue([]),
+    bot: { findUniqueOrThrow: vi.fn(async () => bot), update },
+  };
+  await commitBotUpdate(
+    {
+      prisma: { $transaction: async (run: (client: typeof tx) => unknown) => run(tx) } as never,
+      notify: vi.fn().mockResolvedValue(undefined),
+      spaceId: "space-1",
+      threadId: "thread-1",
+      botId: "bot-1",
+      data: { name: "CustomerSupportBot2026" },
+      emitBotUpdated: false,
+    },
+    vi.fn().mockResolvedValue({ seq: 1 }),
+  );
   expect(update).toHaveBeenCalledWith(
     expect.objectContaining({ data: { name: "CustomerSupportBot2026" } }),
   );
 });
 
 it("fans out bot.updated to the bot's shared thread and every member's private thread", async () => {
+  const bot = {
+    id: "bot-1",
+    name: "Old",
+    description: "",
+    notifyOnFinish: true,
+    autoSpeak: false,
+    configHistory: [] as unknown[],
+  };
   const tx = {
     $queryRaw: vi
       .fn()
@@ -373,7 +526,10 @@ it("fans out bot.updated to the bot's shared thread and every member's private t
         { id: "thread-alice" },
         { id: "thread-bob" },
       ]),
-    bot: { update: vi.fn().mockResolvedValue({ id: "bot-1", name: "Renamed", description: "" }) },
+    bot: {
+      findUniqueOrThrow: vi.fn(async () => bot),
+      update: vi.fn().mockResolvedValue({ id: "bot-1", name: "Renamed", description: "" }),
+    },
   };
   let seq = 0;
   const appendEvent = vi.fn().mockImplementation(async () => ({ seq: ++seq }));

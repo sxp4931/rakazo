@@ -94,6 +94,9 @@ const PageReviewHost = lazyComponent(() =>
   import("./components/pages/PageReviewHost").then((module) => module.default),
 );
 const AuthPage = lazyComponent(() => import("./pages/auth/Auth").then((module) => module.AuthPage));
+const RegisterInvitePage = lazyComponent(() =>
+  import("./pages/auth/RegisterInvite").then((module) => module.RegisterInvitePage),
+);
 const McpConsentPage = lazyComponent(() =>
   import("./pages/auth/McpConsent").then((module) => module.default),
 );
@@ -137,6 +140,9 @@ const AdminBotTemplatesPage = lazyComponent(() =>
 );
 const AdminAccessPage = lazyComponent(() =>
   import("./pages/auth/AdminAccessPage").then((module) => module.AdminAccessPage),
+);
+const AdminModelCreditCapPage = lazyComponent(() =>
+  import("./pages/auth/AdminModelCreditCapPage").then((module) => module.AdminModelCreditCapPage),
 );
 const NavLinkPage = lazyComponent(() =>
   import("./pages/NavLinkPage").then((module) => module.NavLinkPage),
@@ -308,6 +314,10 @@ function SessionApp() {
                   }
                 />
               ))}
+              <Route
+                path="/register-invite"
+                element={user ? <Navigate to="/app" replace /> : <RegisterInvitePage />}
+              />
               <Route
                 path="/forgot-password"
                 element={
@@ -521,6 +531,16 @@ function SessionApp() {
                 path="/admin/access"
                 element={
                   user ? <AdminAccessPage /> : <Navigate to="/sign-in?next=/admin/access" replace />
+                }
+              />
+              <Route
+                path="/admin/credits"
+                element={
+                  user ? (
+                    <AdminModelCreditCapPage />
+                  ) : (
+                    <Navigate to="/sign-in?next=/admin/credits" replace />
+                  )
                 }
               />
               <Route

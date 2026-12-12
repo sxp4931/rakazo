@@ -64,4 +64,21 @@ export const HE_MESSAGES: Record<string, string> = {
     "{inviter} הזמין/ה אותך להצטרף ל-{space} ב-Rakazo.",
   "Join {space}": "הצטרפות ל-{space}",
   "This invitation expires in 7 days.": "ההזמנה תפוג בעוד 7 ימים.",
+  "Your Rakazo email change code": "קוד שינוי כתובת הדוא״ל ב-Rakazo",
+  "Enter this code in Settings to confirm your new email address:":
+    "הזינו את הקוד הזה בהגדרות כדי לאשר את כתובת הדוא״ל החדשה שלכם:",
+  "This code expires in fifteen minutes. If you did not ask to change your email, ignore this email; your address stays the same.":
+    "הקוד יפוג בעוד חמש עשרה דקות. אם לא ביקשתם לשנות את כתובת הדוא״ל, התעלמו מהודעה זו; הכתובת שלכם תישאר ללא שינוי.",
+  "A request to change your Rakazo email": "בקשה לשינוי כתובת הדוא״ל ב-Rakazo",
+  "Someone asked to change the email address on your Rakazo account to {email}.":
+    "מישהו ביקש לשנות את כתובת הדוא״ל של חשבון ה-Rakazo שלכם ל-{email}.",
+  "The change completes only after the code sent to the new address is entered. If this was not you, sign in to Settings, cancel the pending change, and change your password.":
+    "השינוי יושלם רק לאחר הזנת הקוד שנשלח לכתובת החדשה. אם לא הייתם אתם, היכנסו להגדרות, בטלו את השינוי הממתין ושנו את הסיסמה.",
+  "This notice does not authorize any change by itself.": "הודעה זו אינה מאשרת שום שינוי בעצמה.",
+  "You are invited to Rakazo": "הוזמנתם ל-Rakazo",
+  "An administrator invited you to create a Rakazo account.":
+    "מנהל המערכת הזמין אתכם ליצור חשבון Rakazo.",
+  "Enter this code on the invitation page:": "הזינו את הקוד הזה בעמוד ההזמנה:",
+  "This code expires in 24 hours. If you were not expecting this invitation, ignore this email.":
+    "הקוד יפוג בעוד 24 שעות. אם לא ציפיתם להזמנה הזו, התעלמו מהודעת הדוא״ל.",
 };

@@ -5,6 +5,11 @@ import type { Bot, Prisma, PrismaClient } from "../database/client.js";
 import { currentDbContext, runAsSystemInTransaction } from "../database/row-security.js";
 import { refuseLockedModelChange } from "../spaces/space-policy.js";
 import { appendEventInTransaction, THREAD_LOCK_TRANSACTION_OPTIONS } from "../threads/events.js";
+import {
+  botConfigTouched,
+  restoreBotConfigVersion,
+  writeBotConfigVersion,
+} from "./bot-config-history.js";
 import { writeBotInstructions } from "./bot-instructions.js";
 import { assertBotIdleForModeSwitch, assertCanChangeLockedBot } from "./member-threads.js";
 
@@ -50,6 +55,10 @@ export async function commitBotUpdate(
      */
     expectedUserAvatarSet?: { userId: string; botAvatarSet: string };
     instructionRestore?: { versionId: string; undo?: boolean };
+    /** Restore a safe profile snapshot instead of applying `data`. */
+    configRestore?: { versionId: string; expectedConfigRevision: string };
+    /** Why a profile version is recorded or restored; defaults to the instruction reason. */
+    configReason?: string;
     reason?: string;
     /**
      * Runs in a mode switch's transaction; what it returns runs once the switch has committed.
@@ -95,7 +104,9 @@ export async function commitBotUpdate(
     !options.emitBotUpdated &&
     options.data.conversationMode === undefined &&
     options.data.instructions === undefined &&
-    !options.instructionRestore
+    !options.instructionRestore &&
+    !options.configRestore &&
+    !botConfigTouched(options.data)
   ) {
     const write = (db: Pick<PrismaClient, "bot">) =>
       db.bot.update({
@@ -155,6 +166,19 @@ export async function commitBotUpdate(
       afterModeSwitch = await options.onModeSwitch?.(tx);
     }
     await refuseLockedModel(tx);
+    if (options.configRestore) {
+      await restoreBotConfigVersion(tx, {
+        botId: options.botId,
+        reason: options.configReason ?? options.reason ?? "Restore",
+        ...options.configRestore,
+      });
+    } else {
+      await writeBotConfigVersion(tx, {
+        botId: options.botId,
+        reason: options.configReason ?? options.reason ?? "Manual edit",
+        data,
+      });
+    }
     if (typeof instructions === "string" || options.instructionRestore) {
       await writeBotInstructions(tx, {
         botId: options.botId,

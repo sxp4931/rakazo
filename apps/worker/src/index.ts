@@ -40,6 +40,7 @@ import {
   GraphileJobPublisher,
   homeStorageSweeper,
   InMemoryJobQueue,
+  MULTIUSER_HOSTING_SANDBOX_PROVIDERS,
   machineCleanupRecords,
   messagingEnvFromProcess,
   openAiCompatAllowPublicHosts,
@@ -65,7 +66,7 @@ import {
 } from "@rakazo/adapters";
 import { emailCopyAvailable } from "@rakazo/auth/email-copy";
 import { LIFECYCLE_EMAIL_KINDS } from "@rakazo/contracts";
-import { abortableDelay, parseEnvFlag } from "@rakazo/core";
+import { abortableDelay, assertMultiuserHostingComputerConfig, parseEnvFlag } from "@rakazo/core";
 import {
   MAX_SANDBOX_COMMAND_TIMEOUT_MS,
   sandboxCommandTimeoutExceedsMax,
@@ -129,6 +130,11 @@ async function main() {
       ? new ScriptedAgentRuntime()
       : new PiAgentRuntime({ sessionRoot: resolvePiSessionRoot(env.dataDir) });
   const sandboxProvider = resolveSandboxProvider(process.env);
+  assertMultiuserHostingComputerConfig({
+    source: process.env,
+    sandboxProvider,
+    supportedSandboxProviders: MULTIUSER_HOSTING_SANDBOX_PROVIDERS,
+  });
   const sandboxOptions = sandboxProviderOptionsFromEnv(process.env);
   const memoryProviders = new SpaceMemoryProviderResolver(prisma, secrets);
   const home = createAgentHomeStore(env.dataDir, prisma, process.env, env.workspaceSaveLimits);

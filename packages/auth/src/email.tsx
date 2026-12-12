@@ -107,14 +107,16 @@ export function greeting(say: ReturnType<typeof emailText>, name: string): strin
   return shown ? say("Hi {name},", { name: shown }) : say("Hi there,");
 }
 
-export async function message(
-  to: string,
+/** A rendered email without its recipient; the caller supplies `to` when sending. */
+export type TransactionalEmailContent = Omit<TransactionalEmail, "to">;
+
+async function renderEmail(
   locale: string,
   subject: string,
   content: ReactNode,
   unsubscribeUrl?: string,
   image?: { src: string; alt: string },
-): Promise<TransactionalEmail> {
+): Promise<TransactionalEmailContent> {
   const html = await render(
     <Html lang={locale} dir={textDirectionForLocale(locale)}>
       <Head>
@@ -188,7 +190,6 @@ export async function message(
     </Html>,
   );
   return {
-    to,
     subject,
     html,
     text: toPlainText(html),
@@ -201,6 +202,17 @@ export async function message(
         }
       : {}),
   };
+}
+
+export async function message(
+  to: string,
+  locale: string,
+  subject: string,
+  content: ReactNode,
+  unsubscribeUrl?: string,
+  image?: { src: string; alt: string },
+): Promise<TransactionalEmail> {
+  return { to, ...(await renderEmail(locale, subject, content, unsubscribeUrl, image)) };
 }
 
 export const linkStyle = { color: lightTokens.primary, textDecoration: "underline" };
@@ -307,6 +319,29 @@ export function signInCodeEmail(
   );
 }
 
+export function registrationInvitationEmail(
+  email: string,
+  code: string,
+  locale = "en",
+): Promise<TransactionalEmail> {
+  const say = emailText(locale);
+  return message(
+    email,
+    locale,
+    say("You are invited to Rakazo"),
+    <>
+      <Text>{say("An administrator invited you to create a Rakazo account.")}</Text>
+      <Text>{say("Enter this code on the invitation page:")}</Text>
+      <Code>{code}</Code>
+      <FinePrint>
+        {say(
+          "This code expires in 24 hours. If you were not expecting this invitation, ignore this email.",
+        )}
+      </FinePrint>
+    </>,
+  );
+}
+
 export function passwordResetEmail(
   user: { id: string; email: string; name: string },
   resetUrl: string,
@@ -368,6 +403,58 @@ export function identityCodeEmail(
       <FinePrint>
         {say("This code expires in ten minutes. If you did not request it, ignore this email.")}
       </FinePrint>
+    </>,
+  );
+}
+
+/**
+ * The proof code for a new mailbox, pasted back into Settings. It carries no link or callback,
+ * and the caller supplies the recipient.
+ */
+export function emailChangeCodeEmail(
+  code: string,
+  locale = "en",
+): Promise<TransactionalEmailContent> {
+  const say = emailText(locale);
+  return renderEmail(
+    locale,
+    say("Your Rakazo email change code"),
+    <>
+      <Text>{say("Enter this code in Settings to confirm your new email address:")}</Text>
+      <Code>{code}</Code>
+      <FinePrint>
+        {say(
+          "This code expires in fifteen minutes. If you did not ask to change your email, ignore this email; your address stays the same.",
+        )}
+      </FinePrint>
+    </>,
+  );
+}
+
+/**
+ * Tells the old mailbox that its address is being replaced. It never confirms, approves or
+ * reverses the change, and the caller supplies the recipient.
+ */
+export function emailChangeNoticeEmail(
+  maskedNewEmail: string,
+  locale = "en",
+): Promise<TransactionalEmailContent> {
+  const say = emailText(locale);
+  return renderEmail(
+    locale,
+    say("A request to change your Rakazo email"),
+    <>
+      <Text>
+        {say("Someone asked to change the email address on your Rakazo account to {email}.", {
+          email: maskedNewEmail,
+        })}
+      </Text>
+      <Text>
+        {say(
+          "The change completes only after the code sent to the new address is entered. If this was not you, sign in to Settings, cancel the pending change, and change your password.",
+        )}
+      </Text>
+      <FinePrint>{say("This notice does not authorize any change by itself.")}</FinePrint>
     </>,
   );
 }

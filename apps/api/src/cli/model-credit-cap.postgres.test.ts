@@ -46,6 +46,29 @@ dbTests("operator model credit cap command", { timeout: 120_000 }, () => {
     }
   });
 
+  it("refuses an exact-case address when another case variant also matches", async () => {
+    const prisma = asSystem(db.prisma);
+    const suffix = randomUUID();
+    const first = `${suffix}@example.test`;
+    const second = `${suffix.toUpperCase()}@Example.test`;
+    await prisma.user.createMany({
+      data: [
+        { id: randomUUID(), name: "First", email: first },
+        { id: randomUUID(), name: "Second", email: second },
+      ],
+    });
+    try {
+      await expect(command("status", first)).rejects.toMatchObject({
+        code: 1,
+        stderr: expect.stringContaining("No single account has that email"),
+      });
+    } finally {
+      await prisma.user.deleteMany({
+        where: { email: { in: [first, second] } },
+      });
+    }
+  });
+
   it("rejects invalid amounts and accidental extra arguments", async () => {
     for (const args of [
       ["set", "fixture@example.test", "-2"],

@@ -35,7 +35,7 @@ export const MeSchema = z.object({
   isDeploymentOwner: z.boolean(),
   /** Explicitly provisioned operator for this source-update feature; absent on older servers. */
   canManageSourceUpdates: z.boolean().optional(),
-  /** Listed in RAKAZO_ADMIN_EMAILS with a verified email: reviews plugins, adds stdio MCP servers, grants access. */
+  /** Listed in RAKAZO_ADMIN_EMAILS, or the stable RAKAZO_ADMIN_USER_ID, with a verified email: reviews plugins, adds stdio MCP servers, grants access. */
   isAdmin: z.boolean().default(false),
   needsModel: z.boolean(),
   defaultProvider: z.string().nullable(),

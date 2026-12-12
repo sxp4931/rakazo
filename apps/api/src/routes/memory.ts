@@ -42,6 +42,11 @@ export function memoryRoutes(ctx: RouterContext) {
       deps.events.publishSpaceChange?.(accountPreferencesChangesScope(actor.userId), "memory"),
       scope === "account" ? undefined : deps.events.publishSpaceChange?.(actor.spaceId, "memory"),
     ]);
+  const memoryDocumentChanged = (actor: Actor, scope: "bot" | "user" | "member") =>
+    deps.events?.publishSpaceChange?.(
+      scope === "member" ? accountPreferencesChangesScope(actor.userId) : actor.spaceId,
+      "memory",
+    );
   const memoryContext = (actor: Actor, botId?: string, signal?: AbortSignal) => ({
     operationId: "mem",
     traceId: "mem",
@@ -215,6 +220,7 @@ export function memoryRoutes(ctx: RouterContext) {
             }
             throw error;
           });
+        await memoryDocumentChanged(context.actor, doc.scope);
         return {
           id: updated.id,
           scope: doc.scope,
@@ -345,6 +351,7 @@ export function memoryRoutes(ctx: RouterContext) {
             manualEdit: true,
           },
         );
+        await memoryDocumentChanged(context.actor, doc.scope);
         return { ok: true as const };
       }),
       suggestions: authed.memory.suggestions.handler(async ({ context, input }) => {

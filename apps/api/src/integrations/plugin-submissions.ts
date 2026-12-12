@@ -51,6 +51,7 @@ import { readJsonColumn } from "@rakazo/db";
 import { bestEffort, getLogger } from "@rakazo/logging";
 import type { Context } from "hono";
 import { Hono } from "hono";
+import { adminNotificationEmails } from "../auth/admins.js";
 import { readBoundedBody } from "../http/http-body.js";
 import { throttleKey, windowCounter } from "../http/window-counter.js";
 import type { RouterDeps } from "../router.js";
@@ -376,7 +377,10 @@ async function confirmedLinkedClaim(
 export function pluginSubmissionRoutes(
   deps: EmailDeps & {
     prisma: PrismaClient;
-    env: { adminEmails: readonly string[]; webOrigin: string; pluginShareCardsUrl?: string };
+    env: Pick<
+      RouterDeps["env"],
+      "adminEmails" | "adminUserId" | "webOrigin" | "pluginShareCardsUrl"
+    >;
     clientIp: (c: Context) => string | undefined;
   },
 ) {
@@ -386,9 +390,9 @@ export function pluginSubmissionRoutes(
   const confirmations = windowCounter(EMAIL_WINDOW_MS);
   const receipts = windowCounter(EMAIL_WINDOW_MS);
   const adminNotices = windowCounter(EMAIL_WINDOW_MS);
-  const notifyAdmins = (row: PluginSubmissionRow) => {
+  const notifyAdmins = async (row: PluginSubmissionRow) => {
     const reviewUrl = new URL("/admin/plugins", deps.env.webOrigin).href;
-    for (const admin of deps.env.adminEmails) {
+    for (const admin of await adminNotificationEmails(deps)) {
       if (adminNotices(admin.trim().toLowerCase()) > ADMIN_NOTICES_PER_EMAIL_PER_DAY) continue;
       sendLater(deps, pluginSubmissionAdminEmail(admin, row, reviewUrl));
     }
@@ -539,7 +543,8 @@ export function pluginSubmissionRoutes(
         sendLater(deps, pluginSubmissionReceivedEmail(email, locale));
       }
     }
-    if (result.plugin && !updated) notifyAdmins(row);
+    if (result.plugin && !updated)
+      void bestEffort("notify plugin submission admins", notifyAdmins(row));
     return c.json(
       {
         id: row.id,
@@ -568,7 +573,7 @@ export function pluginSubmissionRoutes(
       where: { id: row.id, status: "unconfirmed", confirmToken: row.confirmToken },
       data: { status: "pending", confirmToken: null, confirmExpiresAt: null },
     });
-    if (confirmed.count > 0) notifyAdmins(row);
+    if (confirmed.count > 0) void bestEffort("notify plugin submission admins", notifyAdmins(row));
     return c.redirect(`${integrationPageUrl(row.claim)}claim/?confirmed`, 303);
   });
 

@@ -186,6 +186,14 @@ describe("loadEnv", () => {
     expect(env.sourceUpdatesEnabled).toBe(true);
     expect(env.sourceUpdaterToken).toBe("dedicated-test-updater-token");
   });
+  it("reads an optional stable admin user id", () => {
+    expect(loadEnv(base).adminUserId).toBeUndefined();
+    expect(loadEnv({ ...base, RAKAZO_ADMIN_USER_ID: " " }).adminUserId).toBeUndefined();
+    expect(loadEnv({ ...base, RAKAZO_ADMIN_USER_ID: "  user_abc123  " }).adminUserId).toBe(
+      "user_abc123",
+    );
+  });
+
   it("loads operator menu links and refuses to start on a bad value", () => {
     expect(loadEnv(base).navLinks).toEqual([]);
     expect(

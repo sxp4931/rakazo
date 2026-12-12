@@ -24,7 +24,7 @@ import {
   resolveLabs,
 } from "@rakazo/contracts";
 import { chatPreferencesSelect } from "@rakazo/db";
-import { isAdmin } from "../auth/admins.js";
+import { hasAvailableAdmin, isAdmin } from "../auth/admins.js";
 import { effectiveSandboxProvider } from "../computers/computer-provider-config.js";
 import type { RouterDeps } from "../router.js";
 
@@ -37,7 +37,7 @@ function hostCredentials(active: boolean, provider: string) {
 }
 
 export async function meDto(deps: RouterDeps, actor: Actor): Promise<Me> {
-  const [user, setup, admin, meetingsEnabled] = await Promise.all([
+  const [user, setup, admin, meetingsEnabled, templateSharingEnabled] = await Promise.all([
     deps.prisma.user.findUniqueOrThrow({
       where: { id: actor.userId },
       select: {
@@ -57,6 +57,7 @@ export async function meDto(deps: RouterDeps, actor: Actor): Promise<Me> {
     modelSetup(deps, actor),
     isAdmin(deps, actor.userId),
     deps.meetings?.visible(actor),
+    hasAvailableAdmin(deps),
   ]);
   // Where the deployment runs computers once an admin's choice in Settings applies.
   const sandboxProvider = effectiveSandboxProvider(setup.settings, deps.env.sandboxProvider);
@@ -100,7 +101,7 @@ export async function meDto(deps: RouterDeps, actor: Actor): Promise<Me> {
     sandboxProvider,
     computerSettingsEnabled: Boolean(deps.env.computerSettingsEnabled),
     // A shared bot waits for an admin, so a server without admins takes none.
-    templateSharingEnabled: (deps.env.adminEmails ?? []).length > 0,
+    templateSharingEnabled,
     mcpStdioEnabled:
       admin &&
       mcpStdioAvailable({

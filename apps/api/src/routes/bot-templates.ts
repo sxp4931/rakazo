@@ -33,7 +33,11 @@ export function botTemplateRoutes(ctx: RouterContext) {
     ),
     shareTemplate: authed.bots.shareTemplate.handler(async ({ context, input }) => {
       const share = await shareBotTemplate(
-        { prisma: deps.prisma, adminEmails: deps.env.adminEmails ?? [] },
+        {
+          prisma: deps.prisma,
+          adminEmails: deps.env.adminEmails ?? [],
+          adminUserId: deps.env.adminUserId,
+        },
         context.actor,
         input,
       );

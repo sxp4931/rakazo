@@ -47,6 +47,7 @@ function fakeDb(instructions: string, onLock: () => string = () => instructions)
     bot: tx.bot,
     routine: tx.routine,
     agentSkill: tx.agentSkill,
+    user: { findUnique: async () => ({ emailVerified: true }) },
     botTemplateShare: { ...tx.botTemplateShare, findMany: async () => [] },
     $transaction: async (work: (client: typeof tx) => Promise<unknown>) => work(tx),
   };
@@ -424,4 +425,53 @@ it("refuses to approve what a bot's former owner sent once the bot changed hands
     reviewBotTemplateShare(db, { id: "share-1", decision: "approve" }),
   ).rejects.toMatchObject({ kind: "CONFLICT" });
   expect(update).not.toHaveBeenCalled();
+});
+
+it("shares when the stable admin id names the reviewer and the legacy list is empty", async () => {
+  const { db, tx } = fakeDb("Write calm digests.");
+  tx.botTemplateShare.create.mockImplementation(async ({ data }) => ({
+    ...(data as object),
+    id: "share-1",
+    status: "pending",
+    reason: null,
+    createdAt: new Date(),
+  }));
+  const { fingerprint } = await botTemplateSharing(db, actor, "bot-1");
+
+  await expect(
+    shareBotTemplate({ prisma: db, adminEmails: [], adminUserId: "admin-1" }, actor, {
+      botId: "bot-1",
+      fingerprint,
+      ...listing,
+    }),
+  ).resolves.toMatchObject({ status: "pending" });
+});
+
+it("still refuses when neither admin identity setting names a reviewer", async () => {
+  const { db } = fakeDb("Write calm digests.");
+  const { fingerprint } = await botTemplateSharing(db, actor, "bot-1");
+
+  await expect(
+    shareBotTemplate({ prisma: db, adminEmails: [] }, actor, {
+      botId: "bot-1",
+      fingerprint,
+      ...listing,
+    }),
+  ).rejects.toMatchObject({ kind: "CONFLICT" });
+});
+
+it("refuses when the configured stable admin is missing or unverified", async () => {
+  const { db } = fakeDb("Write calm digests.");
+  const { fingerprint } = await botTemplateSharing(db, actor, "bot-1");
+
+  for (const user of [null, { emailVerified: false }]) {
+    const prisma = { ...db, user: { findUnique: async () => user } } as unknown as PrismaClient;
+    await expect(
+      shareBotTemplate({ prisma, adminEmails: [], adminUserId: "admin-1" }, actor, {
+        botId: "bot-1",
+        fingerprint,
+        ...listing,
+      }),
+    ).rejects.toMatchObject({ kind: "CONFLICT" });
+  }
 });

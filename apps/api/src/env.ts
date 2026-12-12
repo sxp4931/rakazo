@@ -119,8 +119,10 @@ export interface AppEnv extends MessagingEnvironmentValues {
   /** Operator menu links that frame a same-origin page (RAKAZO_NAV_LINKS). */
   navLinks?: NavLink[];
   /** Verified accounts that review plugin submissions, add stdio MCP servers, and grant access
-   * (RAKAZO_ADMIN_EMAILS), lowercased. */
+   * (RAKAZO_ADMIN_EMAILS), lowercased. Ignored when `adminUserId` is set. */
   adminEmails: string[];
+  /** Stable user id of the single server admin (RAKAZO_ADMIN_USER_ID). Authoritative when set. */
+  adminUserId: string | undefined;
   /** Codes an account owner redeems once for free credits (CREDIT_CODES), keyed by code. */
   creditCodes: Map<string, CreditCode>;
   phoneCallsEnabled: boolean;
@@ -383,6 +385,7 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
     computerSettingsEnabled: source.COMPUTER_SETTINGS_ENABLED === "true",
     navLinks: parseNavLinks(source.RAKAZO_NAV_LINKS),
     adminEmails: list(source.RAKAZO_ADMIN_EMAILS).map((email) => email.toLowerCase()),
+    adminUserId: optional(source.RAKAZO_ADMIN_USER_ID),
     creditCodes: parseCreditCodes(source.CREDIT_CODES),
     ...phoneCallSettings(source),
     maxUploadSizeBytes: uploadSizeFromEnv(source),

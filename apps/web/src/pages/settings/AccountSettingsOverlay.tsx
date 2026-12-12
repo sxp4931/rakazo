@@ -41,6 +41,7 @@ import { DesktopUpdateSection } from "../../components/DesktopUpdates";
 import { SourceUpdates } from "../../components/SourceUpdates";
 import { AccountDataSettings } from "../../components/settings/AccountDataSettings";
 import { ApiKeysSettings } from "../../components/settings/ApiKeysSettings";
+import { EmailChangeSettings } from "../../components/settings/EmailChangeSettings";
 import { McpClientsSettings } from "../../components/settings/McpClientsSettings";
 import {
   SettingsGroup,
@@ -307,6 +308,7 @@ export function GeneralSettingsPanels({
             }
           />
         )}
+        <EmailChangeSettings email={email} />
       </SettingsGroup>
 
       <SettingsGroup title={<Trans>Preferences</Trans>}>

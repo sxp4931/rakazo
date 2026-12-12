@@ -108,6 +108,9 @@ vi.mock("../../components/account/AccountAccess", () => ({
 vi.mock("../../components/settings/AccountDataSettings", () => ({
   AccountDataSettings: () => null,
 }));
+vi.mock("../../components/settings/EmailChangeSettings", () => ({
+  EmailChangeSettings: () => null,
+}));
 vi.mock("../../components/settings/ApiKeysSettings", () => ({
   ApiKeysSettings: () => null,
 }));

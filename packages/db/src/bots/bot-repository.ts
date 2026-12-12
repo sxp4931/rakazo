@@ -9,6 +9,7 @@ import type {
   SpaceBot,
 } from "@rakazo/contracts";
 import {
+  BotConfigHistorySchema,
   canonicalPiProviderId,
   DEFAULT_NEW_BOT_AVATAR_SET,
   disabledBuiltinToolSet,
@@ -55,6 +56,7 @@ import {
 } from "../threads/thread-listing.js";
 import { readStateFor, snoozedUntilFor, unreadFor } from "../threads/thread-reads.js";
 import { chooseBotAvatar } from "./bot-avatar-choice.js";
+import { botConfigRevision, botConfigSnapshot } from "./bot-config-history.js";
 import { botThreadPreviews } from "./bot-previews.js";
 import {
   assertCanChangeLockedBot,
@@ -258,6 +260,20 @@ function botHistory(bot: { instructionHistory?: unknown }) {
   };
 }
 
+function botConfigHistory(bot: {
+  name: string;
+  description: string;
+  notifyOnFinish: boolean;
+  autoSpeak?: boolean | null;
+  configHistory?: unknown;
+}) {
+  const config = botConfigSnapshot(bot);
+  return {
+    configHistory: BotConfigHistorySchema.parse(bot.configHistory ?? []),
+    configRevision: botConfigRevision(config),
+  };
+}
+
 export function createRepos(
   prisma: PrismaClient,
   capabilities: { phoneCallsEnabled?: boolean; phoneCallRingSeconds?: number } = {},
@@ -347,7 +363,10 @@ export function createRepos(
     const read = () =>
       prisma.bot.findMany({
         where,
-        omit: { instructionHistory: options.botId === undefined },
+        omit: {
+          instructionHistory: options.botId === undefined,
+          configHistory: options.botId === undefined,
+        },
         include: {
           thread: { include: { reads: readStateFor(actor.userId) } },
           memberThreads: {
@@ -417,6 +436,7 @@ export function createRepos(
         canChangeConversationMode: bot.userId === actor.userId || spaceOwner,
         ...(options.botId !== undefined && {
           ...botHistory(bot),
+          ...botConfigHistory(bot),
           avatarSetPinned: bot.avatarSetPinned,
           defaultAvatarSet: avatarOwner ? resolveBotAvatarSet(avatarOwner.botAvatarSet) : undefined,
         }),
@@ -828,7 +848,7 @@ export function createRepos(
         }
       }
       if (isPrivateBot(bot)) return viewerBot(actor, bot.id);
-      return { ...mapBot(bot), ...botHistory(bot) };
+      return { ...mapBot(bot), ...botHistory(bot), ...botConfigHistory(bot) };
     },
 
     async reorderBots(actor: Actor, botIds: string[], expectedBotIds?: string[]): Promise<void> {
@@ -893,7 +913,7 @@ export function createRepos(
         }),
       );
       if (isPrivateBot(updated)) return viewerBot(actor, updated.id);
-      return { ...mapBot(updated), ...botHistory(updated) };
+      return { ...mapBot(updated), ...botHistory(updated), ...botConfigHistory(updated) };
     },
   };
 }

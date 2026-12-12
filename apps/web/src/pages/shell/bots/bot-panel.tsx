@@ -49,6 +49,7 @@ import {
   VoiceRow,
 } from "./bot-settings-sections";
 import { BrowserRoutingSetting } from "./browser-routing-setting";
+import { ConfigHistory } from "./config-history";
 import { InstructionSettings } from "./instruction-settings";
 import { MemorySuggestionsSection } from "./memory-suggestions-section";
 
@@ -842,6 +843,7 @@ export function BotSettings({
               ) : null}
             </SettingsCard>
             <InstructionSettings key={bot.id} bot={bot} />
+            <ConfigHistory key={bot.id} bot={bot} />
             <ErrorBoundary fallback={<SectionLoadFailed />}>
               <Suspense fallback={null}>
                 <KnowledgeSection

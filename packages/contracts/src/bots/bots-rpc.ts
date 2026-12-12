@@ -23,6 +23,7 @@ import { SpaceMemoryConfigSchema } from "../spaces/space.js";
 import {
   AgentSecretInputSchema,
   AgentSecretSchema,
+  BotConfigRestoreInput,
   BotSchema,
   BotSectionName,
   BotSectionSchema,
@@ -127,6 +128,8 @@ export const botsRpc = {
         }),
       )
       .output(BotSchema),
+    /** Restores a safe profile snapshot, refusing a stale expectedConfigRevision. */
+    restoreConfig: oc.input(BotConfigRestoreInput).output(BotSchema),
     setComputer: oc.input(z.object({ botId: Id, mode: ComputerModeSchema })).output(BotSchema),
     browserEgress: oc
       .input(botId)

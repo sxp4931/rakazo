@@ -1,0 +1,1 @@
+ALTER TABLE "bots" ADD COLUMN "configHistory" JSONB NOT NULL DEFAULT '[]';

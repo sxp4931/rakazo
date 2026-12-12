@@ -35,6 +35,41 @@ export const InstructionVersionSchema = z.object({
   createdAt: z.string(),
 });
 
+export const BOT_NAME_MAX_LENGTH = 80;
+export const BOT_DESCRIPTION_MAX_LENGTH = 4000;
+export const BOT_INSTRUCTIONS_MAX_LENGTH = 20000;
+
+/**
+ * The bot profile a configuration version may restore. Deliberately small: credentials, tools,
+ * permissions, sandboxes, chat visibility and model routing are never part of a snapshot.
+ */
+export const BotConfigSnapshotSchema = z.strictObject({
+  name: z.string().max(BOT_NAME_MAX_LENGTH),
+  description: z.string().max(BOT_DESCRIPTION_MAX_LENGTH),
+  notifyOnFinish: z.boolean(),
+  autoSpeak: z.boolean(),
+});
+export type BotConfigSnapshot = z.infer<typeof BotConfigSnapshotSchema>;
+
+/** One saved profile, holding the values that were current before a later change. */
+const BotConfigVersionSchema = z.strictObject({
+  id: Id,
+  config: BotConfigSnapshotSchema,
+  reason: z.string().min(1).max(120),
+  createdAt: z.string(),
+});
+export const BotConfigHistorySchema = z.array(BotConfigVersionSchema).max(20);
+
+/** A SHA-256 of the current safe profile, so a restore can refuse a stale screen. */
+const BotConfigRevisionSchema = z.string().regex(/^[a-f0-9]{64}$/);
+
+export const BotConfigRestoreInput = z.object({
+  botId: Id,
+  versionId: Id,
+  expectedConfigRevision: BotConfigRevisionSchema,
+});
+export type BotConfigRestoreInput = z.infer<typeof BotConfigRestoreInput>;
+
 export const BotSchema = z.object({
   meetingsEnabled: z.boolean().optional(),
   id: Id,
@@ -47,6 +82,10 @@ export const BotSchema = z.object({
   description: z.string(),
   instructions: z.string(),
   instructionHistory: z.array(InstructionVersionSchema).optional(),
+  /** Safe profile versions, omitted from roster reads. */
+  configHistory: BotConfigHistorySchema.optional(),
+  /** Matches the current safe profile; present with configHistory on a single-bot read. */
+  configRevision: BotConfigRevisionSchema.optional(),
   color: z.string(),
   avatarSet: BotAvatarSetSchema.optional(),
   avatarSetPinned: z.boolean().optional(),
@@ -99,7 +138,11 @@ export const BotSchema = z.object({
     .nullable()
     .optional(),
 });
-export const ListedBotSchema = BotSchema.omit({ instructionHistory: true });
+export const ListedBotSchema = BotSchema.omit({
+  instructionHistory: true,
+  configHistory: true,
+  configRevision: true,
+});
 export type ListedBot = z.infer<typeof ListedBotSchema>;
 
 export type Bot = z.infer<typeof BotSchema>;
@@ -138,10 +181,6 @@ export const BotSectionSchema = z.object({
   updatedAt: z.string(),
 });
 export type BotSection = z.infer<typeof BotSectionSchema>;
-
-export const BOT_NAME_MAX_LENGTH = 80;
-export const BOT_DESCRIPTION_MAX_LENGTH = 4000;
-export const BOT_INSTRUCTIONS_MAX_LENGTH = 20000;
 
 export const CreateBotInput = z.object({
   /** Optional reserved identity so a creation preview uses the final bot seed. */

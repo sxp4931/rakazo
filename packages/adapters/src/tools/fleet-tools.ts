@@ -34,6 +34,7 @@ import {
   readSpacePolicy,
   SpaceDeletionInProgressError,
   storedMessageBlocks,
+  writeBotConfigVersion,
 } from "@rakazo/db";
 import { getLogger } from "@rakazo/logging";
 import type { FleetCardSummary } from "../approvals/approval-ask.js";
@@ -1457,17 +1458,24 @@ export async function updateOwnBotFromTool(
         "Provide at least one of name, description, notifyOnFinish, color, artifact_id, or use_attached_image.",
     };
   }
-  const updated = await deps.prisma.bot.update({
-    where: { id: bot.id },
-    data: patch,
-    select: {
-      id: true,
-      name: true,
-      description: true,
-      color: true,
-      notifyOnFinish: true,
-      dailyCheckIns: true,
-    },
+  const updated = await deps.prisma.$transaction(async (tx) => {
+    await writeBotConfigVersion(tx, {
+      botId: bot.id,
+      reason: "Set in chat",
+      data: patch,
+    });
+    return tx.bot.update({
+      where: { id: bot.id },
+      data: patch,
+      select: {
+        id: true,
+        name: true,
+        description: true,
+        color: true,
+        notifyOnFinish: true,
+        dailyCheckIns: true,
+      },
+    });
   });
   try {
     await deps.events.append({

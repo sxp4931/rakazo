@@ -1355,6 +1355,7 @@ model Bot {
   description       String            @default("")
   instructions      String            @default("")
   instructionHistory Json @default("[]")
+  configHistory     Json @default("[]")
   color             String
   avatarSet         String            @default("organic")
   avatarSetPinned   Boolean           @default(false)

@@ -674,8 +674,9 @@ it("finds incoming calls independently of the sidebar message window", async () 
 });
 
 describe("createRepos.createBot computer", () => {
-  function createFakePrisma() {
+  function createFakePrisma(settings: { computerHost?: string } | null = null) {
     const upserts: string[] = [];
+    const kinds: string[] = [];
     let computer = { id: "", scope: "team" };
     const tx = {
       spacePolicy: { findUnique: async () => null },
@@ -695,11 +696,14 @@ describe("createRepos.createBot computer", () => {
       },
       computer: {
         findUnique: vi.fn(async () => null),
-        upsert: vi.fn(async (args: { create: { scope: string; scopeKey: string } }) => {
-          upserts.push(args.create.scopeKey);
-          computer = { id: args.create.scopeKey, scope: args.create.scope };
-          return computer;
-        }),
+        upsert: vi.fn(
+          async (args: { create: { scope: string; scopeKey: string; kind?: string } }) => {
+            upserts.push(args.create.scopeKey);
+            kinds.push(args.create.kind ?? "");
+            computer = { id: args.create.scopeKey, scope: args.create.scope };
+            return computer;
+          },
+        ),
       },
       thread: { create: vi.fn(async () => ({ id: "thread-1" })) },
       browserProfile: { create: vi.fn(async () => ({})) },
@@ -707,20 +711,30 @@ describe("createRepos.createBot computer", () => {
     };
     const prisma = {
       spacePolicy: { findUnique: async () => null },
-      deploymentSettings: { findUnique: vi.fn(async () => null) },
+      deploymentSettings: { findUnique: vi.fn(async () => settings) },
       $transaction: vi.fn(async (run: (client: typeof tx) => Promise<unknown>) => run(tx)),
     };
-    return { prisma: prisma as unknown as PrismaClient, upserts };
+    return { prisma: prisma as unknown as PrismaClient, upserts, kinds };
   }
 
   const input = { name: "Helper", description: "", instructions: "", notifyOnFinish: true };
 
-  async function create(env: string | undefined, computerMode?: "team" | "dedicated") {
+  async function create(
+    env: string | undefined,
+    computerMode?: "team" | "dedicated",
+    options: {
+      multiuser?: boolean;
+      sandboxProvider?: string;
+      settings?: { computerHost?: string } | null;
+    } = {},
+  ) {
     vi.stubEnv("COMPUTER_DEFAULT_MODE", env);
+    if (options.multiuser) vi.stubEnv("RAKAZO_MULTIUSER_HOSTING", "true");
+    if (options.sandboxProvider) vi.stubEnv("SANDBOX_PROVIDER", options.sandboxProvider);
     try {
-      const { prisma, upserts } = createFakePrisma();
+      const { prisma, upserts, kinds } = createFakePrisma(options.settings);
       const bot = await createRepos(prisma).createBot(actor, { ...input, computerMode });
-      return { bot, upserts };
+      return { bot, upserts, kinds };
     } finally {
       vi.unstubAllEnvs();
     }
@@ -746,5 +760,23 @@ describe("createRepos.createBot computer", () => {
 
   it("rejects an unknown default", async () => {
     await expect(create("shared")).rejects.toThrow("COMPUTER_DEFAULT_MODE");
+  });
+
+  it("refuses an explicit Team computer under the multiuser profile", async () => {
+    await expect(create("dedicated", "team", { multiuser: true })).rejects.toThrow(
+      "Team computers are disabled",
+    );
+    expect((await create("dedicated", undefined, { multiuser: true })).bot.computerMode).toBe(
+      "dedicated",
+    );
+  });
+
+  it("ignores a stored this-Mac host override under the multiuser profile", async () => {
+    const { kinds } = await create("dedicated", undefined, {
+      multiuser: true,
+      sandboxProvider: "kubernetes",
+      settings: { computerHost: "this-mac" },
+    });
+    expect(kinds).toEqual(["kubernetes"]);
   });
 });

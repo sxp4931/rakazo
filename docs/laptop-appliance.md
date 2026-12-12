@@ -67,8 +67,8 @@ entry in the boot menu if the firmware doesn't do it automatically. Then walk
 away:
 
 - The Debian installer runs fully unattended (~10 min), erasing the internal
-  disk (guided LVM over the whole disk). The target disk is chosen as *the
-  first internal disk* — everything except the installer USB itself. **If the
+  disk (guided LVM over the whole disk). The target disk is chosen as _the
+  first internal disk_ — everything except the installer USB itself. **If the
   laptop has more than one internal disk, unplug the one you want to keep.**
 - It reboots into Debian with the lid already neutered
   (`HandleLidSwitch=ignore`, suspend masked), so closing the lid never sleeps

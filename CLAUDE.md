@@ -14,15 +14,15 @@ touches this file, so notes here do not cause merge conflicts.
 
 Upstream merges must keep all of them. After any merge, run the fork's tests (below).
 
-| Feature | Main code |
-|---|---|
+| Feature                                                       | Main code                                                                                                                                                                                                          |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Memory entry edit/undo and "View prompt memory" (web, mobile) | `apps/api/src/memory-entry.ts`, `apps/api/src/routes/memory.ts`, `apps/web/src/pages/space/KnowledgeSection.tsx`, `apps/mobile/components/memory-entries.tsx`, `apps/mobile/components/bots/bot-context-cards.tsx` |
-| Routine health, delay and failure alerts | `packages/adapters/src/routine-delay-alerts.ts`, `apps/worker/src/routine-delay-alerts.ts`, `apps/web/src/pages/RoutineHealth.tsx`, `apps/mobile/components/routine-health.tsx` |
-| Usage allowance in the usage breakdown | `apps/web/src/pages/settings/UsageSettingsPanel.tsx`, `packages/contracts/src/billing/usage.ts` |
-| 4 GiB default bot computer memory | `infra/sandboxes/supervisor/src/computer-spec.ts`, `infra/compose/*.yml` |
-| No GitHub star prompt | deleted `github-star-prompt.tsx`; do not restore it |
-| Source updates (merge upstream from Settings) | `infra/updater/src/source-*.ts`, `apps/api/src/source-update*`, `apps/web/src/components/SourceUpdates.tsx` |
-| Laptop server install | `infra/laptop/`, `infra/systemd/rakazo-{api,web,worker}.service`, `docs/laptop-appliance.md` |
+| Routine health, delay and failure alerts                      | `packages/adapters/src/routine-delay-alerts.ts`, `apps/worker/src/routine-delay-alerts.ts`, `apps/web/src/pages/RoutineHealth.tsx`, `apps/mobile/components/routine-health.tsx`                                    |
+| Usage allowance in the usage breakdown                        | `apps/web/src/pages/settings/UsageSettingsPanel.tsx`, `packages/contracts/src/billing/usage.ts`                                                                                                                    |
+| 4 GiB default bot computer memory                             | `infra/sandboxes/supervisor/src/computer-spec.ts`, `infra/compose/*.yml`                                                                                                                                           |
+| No GitHub star prompt                                         | deleted `github-star-prompt.tsx`; do not restore it                                                                                                                                                                |
+| Source updates (merge upstream from Settings)                 | `infra/updater/src/source-*.ts`, `apps/api/src/source-update*`, `apps/web/src/components/SourceUpdates.tsx`                                                                                                        |
+| Laptop server install                                         | `infra/laptop/`, `infra/systemd/rakazo-{api,web,worker}.service`, `docs/laptop-appliance.md`                                                                                                                       |
 
 The fork has its own Prisma migrations. Never rename or edit one that has been deployed.
 

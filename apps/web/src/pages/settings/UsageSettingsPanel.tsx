@@ -79,11 +79,7 @@ export function UsageSettingsPanel({ panelRef }: { panelRef?: RefObject<HTMLDivE
         ? t`Model name unavailable`
         : t`Loading model name…`;
 
-  const {
-    count,
-    cost,
-    date: dayLabel,
-  } = usageFormatters(i18n.locale, data?.overTimeUnit ?? "day");
+  const { count, cost, date: dayLabel } = usageFormatters(i18n.locale, data?.overTimeUnit ?? "day");
   const number = count;
   const allowanceUsd = new Intl.NumberFormat(i18n.locale, {
     style: "currency",

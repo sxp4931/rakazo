@@ -1,8 +1,9 @@
 import { useLingui } from "@lingui/react/macro";
+import { searchBotTemplates } from "@rakazo/core";
 import { useQuery } from "@tanstack/react-query";
 import { useFocusEffect, useRouter } from "expo-router";
-import { useCallback } from "react";
-import { StyleSheet } from "react-native";
+import { useCallback, useDeferredValue, useState } from "react";
+import { StyleSheet, Text, TextInput } from "react-native";
 import { BotTemplateIcon } from "../../components/bots/bot-template-icon";
 import { SettingsGroup, SettingsRow } from "../../components/settings/settings-group";
 import { SettingsScreen } from "../../components/settings/settings-screen";
@@ -11,25 +12,36 @@ import { LoadingIndicator } from "../../components/ui/loading-indicator";
 import { useSpaceChanges } from "../../lib/api/roster-signals";
 import { errorText } from "../../lib/api/user-error";
 import { botTemplateCopy } from "../../lib/bots/bot-template-copy";
-import { useThemedStyles } from "../../lib/native/native";
+import { native, useMobileTokens, useThemedStyles } from "../../lib/native/native";
 import { queryClient, rpcQuery } from "../../lib/query/query";
 
 /** Ready-made bots; each one's page shows an example of what it sends. */
 export default function BotTemplatesScreen() {
   const router = useRouter();
   const styles = useThemedStyles(createStyles);
+  const tokens = useMobileTokens();
   const { t } = useLingui();
+  const [search, setSearch] = useState("");
+  const deferredSearch = useDeferredValue(search.trim());
   const templates = useQuery(rpcQuery("bots/templates"), queryClient);
   const { refetch } = templates;
   useSpaceChanges("botTemplates", refetch, true);
   const open = (id: string) => router.push({ pathname: "/bot-template", params: { id } });
-  const list = templates.data ?? [];
+  const list = (templates.data ?? []).map((template) => ({
+    ...template,
+    ...botTemplateCopy(template),
+  }));
+  const hits = searchBotTemplates(list, deferredSearch);
   const groups = [
-    { key: "built-in", label: undefined, templates: list.filter((item) => !item.community) },
+    {
+      key: "built-in",
+      label: undefined,
+      hits: hits.filter((hit) => !hit.template.community),
+    },
     {
       key: "shared",
       label: t`Shared on this server`,
-      templates: list.filter((item) => item.community),
+      hits: hits.filter((hit) => hit.template.community),
     },
   ];
 
@@ -49,18 +61,39 @@ export default function BotTemplatesScreen() {
         />
       ) : null}
       {templates.isPending ? <LoadingIndicator accessibilityLabel={t`Loading…`} /> : null}
+      {list.length ? (
+        <TextInput
+          accessibilityLabel={t`Search bots`}
+          placeholder={t`Search bots`}
+          value={search}
+          onChangeText={setSearch}
+          autoCapitalize="none"
+          autoCorrect={false}
+          clearButtonMode="while-editing"
+          placeholderTextColor={tokens.mutedForeground}
+          style={[styles.search, { backgroundColor: native.fill, color: tokens.foreground }]}
+        />
+      ) : null}
+      {deferredSearch && hits.length === 0 ? (
+        <Text style={[styles.empty, { color: tokens.mutedForeground }]}>{t`No matching bots`}</Text>
+      ) : null}
       {groups.map((group) =>
-        group.templates.length ? (
+        group.hits.length ? (
           <SettingsGroup key={group.key} label={group.label}>
-            {group.templates.map((template) => {
-              const { name, summary } = botTemplateCopy(template);
+            {group.hits.map((hit) => {
+              const { template } = hit;
+              const { name, summary } = template;
+              const detail =
+                deferredSearch && hit.snippet && hit.field !== "name" && hit.field !== "summary"
+                  ? hit.snippet
+                  : summary;
               return (
                 <SettingsRow
                   key={template.id}
                   testID="bot-template-row"
                   accessibilityRole="button"
                   title={name}
-                  detail={summary}
+                  detail={detail}
                   leading={<BotTemplateIcon id={template.id} />}
                   chevron="right"
                   onPress={() => open(template.id)}
@@ -77,5 +110,7 @@ export default function BotTemplatesScreen() {
 function createStyles() {
   return StyleSheet.create({
     content: { padding: 16, gap: 14 },
+    search: { borderRadius: 11, padding: 14, fontSize: 16 },
+    empty: { fontSize: 15, textAlign: "center", paddingVertical: 24 },
   });
 }

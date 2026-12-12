@@ -67,4 +67,22 @@ export const TR_MESSAGES: Record<string, string> = {
     "{inviter} sizi Rakazo'da {space} alanına katılmaya davet etti.",
   "Join {space}": "{space} alanına katıl",
   "This invitation expires in 7 days.": "Bu davetin süresi 7 gün içinde dolar.",
+  "Your Rakazo email change code": "Rakazo e-posta değişikliği kodunuz",
+  "Enter this code in Settings to confirm your new email address:":
+    "Yeni e-posta adresinizi onaylamak için bu kodu Ayarlar'da girin:",
+  "This code expires in fifteen minutes. If you did not ask to change your email, ignore this email; your address stays the same.":
+    "Bu kod on beş dakika içinde sona erer. E-postanızı değiştirmek istemediyseniz bu mesajı yok sayın; adresiniz aynı kalır.",
+  "A request to change your Rakazo email": "Rakazo e-postanızı değiştirme isteği",
+  "Someone asked to change the email address on your Rakazo account to {email}.":
+    "Birisi Rakazo hesabınızın e-posta adresini {email} olarak değiştirmek istedi.",
+  "The change completes only after the code sent to the new address is entered. If this was not you, sign in to Settings, cancel the pending change, and change your password.":
+    "Değişiklik, yeni adrese gönderilen kod girildikten sonra tamamlanır. Bunu siz yapmadıysanız Ayarlar'a giriş yapın, bekleyen değişikliği iptal edin ve parolanızı değiştirin.",
+  "This notice does not authorize any change by itself.":
+    "Bu bildirim tek başına hiçbir değişikliği yetkilendirmez.",
+  "You are invited to Rakazo": "Rakazo'ya davet edildiniz",
+  "An administrator invited you to create a Rakazo account.":
+    "Bir yönetici sizi Rakazo hesabı oluşturmaya davet etti.",
+  "Enter this code on the invitation page:": "Bu kodu davet sayfasında girin:",
+  "This code expires in 24 hours. If you were not expecting this invitation, ignore this email.":
+    "Bu kod 24 saat içinde sona erer. Bu daveti beklemiyorduysanız bu e-postayı yok sayın.",
 };

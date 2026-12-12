@@ -67,4 +67,22 @@ export const JA_MESSAGES: Record<string, string> = {
     "{inviter}さんがRakazoの{space}への参加にあなたを招待しました。",
   "Join {space}": "{space}に参加",
   "This invitation expires in 7 days.": "この招待は7日後に期限切れになります。",
+  "Your Rakazo email change code": "Rakazo メール変更コード",
+  "Enter this code in Settings to confirm your new email address:":
+    "新しいメールアドレスを確認するには、このコードを設定に入力してください:",
+  "This code expires in fifteen minutes. If you did not ask to change your email, ignore this email; your address stays the same.":
+    "このコードは 15 分で有効期限が切れます。メールアドレスの変更を希望していない場合は、このメッセージを無視してください。アドレスは変更されません。",
+  "A request to change your Rakazo email": "Rakazo のメール変更リクエスト",
+  "Someone asked to change the email address on your Rakazo account to {email}.":
+    "Rakazo アカウントのメールアドレスを {email} に変更するリクエストがありました。",
+  "The change completes only after the code sent to the new address is entered. If this was not you, sign in to Settings, cancel the pending change, and change your password.":
+    "変更は、新しいアドレスに送信されたコードを入力した後にのみ完了します。心当たりがない場合は、設定にサインインして保留中の変更をキャンセルし、パスワードを変更してください。",
+  "This notice does not authorize any change by itself.":
+    "この通知自体は、いかなる変更も承認するものではありません。",
+  "You are invited to Rakazo": "Rakazo に招待されました",
+  "An administrator invited you to create a Rakazo account.":
+    "管理者から Rakazo アカウントの作成に招待されました。",
+  "Enter this code on the invitation page:": "招待ページでこのコードを入力してください:",
+  "This code expires in 24 hours. If you were not expecting this invitation, ignore this email.":
+    "このコードは 24 時間で有効期限が切れます。この招待に心当たりがない場合は、このメールを無視してください。",
 };

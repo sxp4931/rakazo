@@ -93,9 +93,13 @@ export { API_KEY_PREFIX, API_KEY_RATE_LIMIT } from "./api-keys.js";
 export { checkBreachedPassword } from "./breached-password.js";
 export type { DirectoryAccountChange } from "./directory.js";
 export { createDirectory } from "./directory.js";
+export type { TransactionalEmailContent } from "./email.js";
 export {
+  emailChangeCodeEmail,
+  emailChangeNoticeEmail,
   emailLocale,
   passwordResetEmail,
+  registrationInvitationEmail,
   signInCodeEmail,
   verificationEmail,
 } from "./email.js";

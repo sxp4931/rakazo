@@ -68,4 +68,22 @@ export const FR_MESSAGES: Record<string, string> = {
     "{inviter} vous a invité à rejoindre {space} sur Rakazo.",
   "Join {space}": "Rejoindre {space}",
   "This invitation expires in 7 days.": "Cette invitation expire dans 7 jours.",
+  "Your Rakazo email change code": "Votre code de changement d'e-mail Rakazo",
+  "Enter this code in Settings to confirm your new email address:":
+    "Saisissez ce code dans Paramètres pour confirmer votre nouvelle adresse e-mail :",
+  "This code expires in fifteen minutes. If you did not ask to change your email, ignore this email; your address stays the same.":
+    "Ce code expire dans quinze minutes. Si vous n'avez pas demandé à changer d'e-mail, ignorez ce message ; votre adresse reste inchangée.",
+  "A request to change your Rakazo email": "Demande de changement de votre e-mail Rakazo",
+  "Someone asked to change the email address on your Rakazo account to {email}.":
+    "Quelqu'un a demandé à remplacer l'adresse e-mail de votre compte Rakazo par {email}.",
+  "The change completes only after the code sent to the new address is entered. If this was not you, sign in to Settings, cancel the pending change, and change your password.":
+    "Le changement ne s'effectue qu'une fois le code envoyé à la nouvelle adresse saisi. Si vous n'êtes pas à l'origine de la demande, connectez-vous à Paramètres, annulez le changement en attente et modifiez votre mot de passe.",
+  "This notice does not authorize any change by itself.":
+    "Cet avis n'autorise aucun changement à lui seul.",
+  "You are invited to Rakazo": "Vous êtes invité à Rakazo",
+  "An administrator invited you to create a Rakazo account.":
+    "Un administrateur vous a invité à créer un compte Rakazo.",
+  "Enter this code on the invitation page:": "Saisissez ce code sur la page d'invitation :",
+  "This code expires in 24 hours. If you were not expecting this invitation, ignore this email.":
+    "Ce code expire dans 24 heures. Si vous n'attendiez pas cette invitation, ignorez cet e-mail.",
 };

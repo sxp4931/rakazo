@@ -68,4 +68,22 @@ export const DE_MESSAGES: Record<string, string> = {
     "{inviter} hat dich eingeladen, {space} auf Rakazo beizutreten.",
   "Join {space}": "{space} beitreten",
   "This invitation expires in 7 days.": "Diese Einladung läuft in 7 Tagen ab.",
+  "Your Rakazo email change code": "Dein Rakazo-Code zum Ändern der E-Mail-Adresse",
+  "Enter this code in Settings to confirm your new email address:":
+    "Gib diesen Code in den Einstellungen ein, um deine neue E-Mail-Adresse zu bestätigen:",
+  "This code expires in fifteen minutes. If you did not ask to change your email, ignore this email; your address stays the same.":
+    "Dieser Code läuft in fünfzehn Minuten ab. Wenn du deine E-Mail-Adresse nicht ändern wolltest, ignoriere diese Nachricht; deine Adresse bleibt unverändert.",
+  "A request to change your Rakazo email": "Antrag auf Änderung deiner Rakazo-E-Mail-Adresse",
+  "Someone asked to change the email address on your Rakazo account to {email}.":
+    "Jemand hat beantragt, die E-Mail-Adresse deines Rakazo-Kontos in {email} zu ändern.",
+  "The change completes only after the code sent to the new address is entered. If this was not you, sign in to Settings, cancel the pending change, and change your password.":
+    "Die Änderung wird erst abgeschlossen, wenn der an die neue Adresse gesendete Code eingegeben wird. Wenn du das nicht warst, melde dich in den Einstellungen an, brich die ausstehende Änderung ab und ändere dein Passwort.",
+  "This notice does not authorize any change by itself.":
+    "Diese Mitteilung genehmigt für sich genommen keine Änderung.",
+  "You are invited to Rakazo": "Du bist zu Rakazo eingeladen",
+  "An administrator invited you to create a Rakazo account.":
+    "Ein Administrator hat dich eingeladen, ein Rakazo-Konto zu erstellen.",
+  "Enter this code on the invitation page:": "Gib diesen Code auf der Einladungsseite ein:",
+  "This code expires in 24 hours. If you were not expecting this invitation, ignore this email.":
+    "Dieser Code läuft in 24 Stunden ab. Wenn du diese Einladung nicht erwartet hast, ignoriere diese E-Mail.",
 };

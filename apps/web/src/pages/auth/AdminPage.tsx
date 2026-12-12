@@ -10,6 +10,7 @@ import { PageLoading } from "../../components/PageLoading";
 import { WindowChrome } from "../../components/WindowChrome";
 import { useSpaceQueries } from "../../lib/query/query";
 import { errorDetails } from "../../lib/query/user-error";
+import { RegistrationInvitationsSection } from "./RegistrationInvitationsSection";
 import { ServerUpdateSection } from "./ServerUpdateSection";
 
 export function AdminPage() {
@@ -87,6 +88,9 @@ export function AdminPage() {
                   />
                 </Link>
               </nav>
+              <div className="mt-8">
+                <RegistrationInvitationsSection />
+              </div>
             </>
           )}
         </div>

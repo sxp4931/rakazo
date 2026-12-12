@@ -34,6 +34,7 @@ import { clearComposerDrafts } from "../../lib/composer/composer-draft";
 import { desktopBridge, windowChromeKind } from "../../lib/platform/desktop";
 import { clearSpaceSelection } from "../../lib/query/rpc";
 import { authErrorText, credentialIssueText } from "../../lib/query/user-error";
+import { InvitationEntry } from "./InvitationEntry";
 import { PasswordResetUnavailable } from "./PasswordResetUnavailable";
 
 const fieldClass = "mt-2";
@@ -120,6 +121,8 @@ export function AuthPage({
     setupClosed,
   ]);
   const showAccountSwitch = mode !== "in" || reset?.registrationOpen !== false;
+  const invitationEntry =
+    mode === "in" && reset?.registrationOpen === false ? <InvitationEntry /> : null;
   const resetUnavailable =
     mode === "forgot" && Boolean(reset && (!reset.passwordReset || !reset.resetUrl));
   const capabilityError = flow.capabilities.status === "failed";
@@ -616,7 +619,9 @@ export function AuthPage({
                     </>
                   )}
                 </p>
-              ) : null}
+              ) : (
+                invitationEntry
+              )}
             </>
           ) : null}
           {reset?.passwordAuth && !chooser ? (
@@ -758,38 +763,42 @@ export function AuthPage({
                   ) : null}
                 </>
               )}
-              {!codeStep && showAccountSwitch ? (
-                <p className="mt-8 text-center text-muted-foreground">
-                  {mode === "in" ? (
-                    <>
-                      <Trans>Don’t have an account?</Trans>{" "}
-                      <Link
-                        to={`/sign-up${presented ? "/email" : ""}${nextQuery}`}
-                        replace={presented}
-                        state={location.state}
-                        className="font-medium text-foreground"
-                      >
-                        <Trans>Sign up</Trans>
+              {!codeStep ? (
+                showAccountSwitch ? (
+                  <p className="mt-8 text-center text-muted-foreground">
+                    {mode === "in" ? (
+                      <>
+                        <Trans>Don’t have an account?</Trans>{" "}
+                        <Link
+                          to={`/sign-up${presented ? "/email" : ""}${nextQuery}`}
+                          replace={presented}
+                          state={location.state}
+                          className="font-medium text-foreground"
+                        >
+                          <Trans>Sign up</Trans>
+                        </Link>
+                      </>
+                    ) : mode === "up" ? (
+                      <>
+                        <Trans>Already have an account?</Trans>{" "}
+                        <Link
+                          to={`/sign-in${presented ? "/email" : ""}${nextQuery}`}
+                          replace={presented}
+                          state={location.state}
+                          className="font-medium text-foreground"
+                        >
+                          <Trans>Sign in</Trans>
+                        </Link>
+                      </>
+                    ) : (
+                      <Link to={`/sign-in${nextQuery}`} className="font-medium text-foreground">
+                        <Trans>Back to sign in</Trans>
                       </Link>
-                    </>
-                  ) : mode === "up" ? (
-                    <>
-                      <Trans>Already have an account?</Trans>{" "}
-                      <Link
-                        to={`/sign-in${presented ? "/email" : ""}${nextQuery}`}
-                        replace={presented}
-                        state={location.state}
-                        className="font-medium text-foreground"
-                      >
-                        <Trans>Sign in</Trans>
-                      </Link>
-                    </>
-                  ) : (
-                    <Link to={`/sign-in${nextQuery}`} className="font-medium text-foreground">
-                      <Trans>Back to sign in</Trans>
-                    </Link>
-                  )}
-                </p>
+                    )}
+                  </p>
+                ) : (
+                  invitationEntry
+                )
               ) : null}
             </>
           ) : null}

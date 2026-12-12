@@ -93,6 +93,9 @@ const PageReviewHost = lazyComponent(() =>
   import("./components/pages/PageReviewHost").then((module) => module.default),
 );
 const AuthPage = lazyComponent(() => import("./pages/auth/Auth").then((module) => module.AuthPage));
+const RegisterInvitePage = lazyComponent(() =>
+  import("./pages/auth/RegisterInvite").then((module) => module.RegisterInvitePage),
+);
 const McpConsentPage = lazyComponent(() =>
   import("./pages/auth/McpConsent").then((module) => module.default),
 );
@@ -310,6 +313,10 @@ function SessionApp() {
                   }
                 />
               ))}
+              <Route
+                path="/register-invite"
+                element={user ? <Navigate to="/app" replace /> : <RegisterInvitePage />}
+              />
               <Route
                 path="/forgot-password"
                 element={

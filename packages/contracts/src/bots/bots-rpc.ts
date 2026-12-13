@@ -23,6 +23,7 @@ import { SpaceMemoryConfigSchema } from "../spaces/space.js";
 import {
   AgentSecretInputSchema,
   AgentSecretSchema,
+  BotAccessDetailsSchema,
   BotConfigRestoreInput,
   BotSchema,
   BotSectionName,
@@ -30,6 +31,7 @@ import {
   CreateBotInput,
   ListedBotSchema,
   ReorderBotsInput,
+  SetBotAccessInput,
   UpdateBotInput,
 } from "./bot.js";
 import { BotEmailAddressesSchema, BotEmailAddressSchema, BotEmailNameSchema } from "./bot-email.js";
@@ -118,6 +120,8 @@ export const botsRpc = {
     duplicate: oc.input(botId).output(BotSchema),
     reorder: oc.input(ReorderBotsInput).output(z.object({ ok: z.literal(true) })),
     update: oc.input(UpdateBotInput).output(BotSchema),
+    getAccess: oc.input(botId).output(BotAccessDetailsSchema),
+    setAccess: oc.input(SetBotAccessInput).output(BotAccessDetailsSchema),
     restoreInstructions: oc
       .input(
         z.object({

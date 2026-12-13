@@ -1143,7 +1143,7 @@ describe("bot model auth on save", () => {
       $queryRaw: vi.fn(async (sql: TemplateStringsArray) =>
         sql[0]?.includes("FROM bots") ? [{ userId: bot.userId, conversationMode: "shared" }] : [],
       ),
-      bot: { update: botUpdate },
+      bot: { findUniqueOrThrow: vi.fn(async () => bot), update: botUpdate },
       thread: { update: vi.fn(async () => ({ nextEventSeq: 2 })) },
       event: { create: vi.fn(async () => ({ seq: 1 })) },
     };

@@ -1471,19 +1471,26 @@ describe("updateChildBot", () => {
     "omits blank %s while preserving a real update",
     async (field) => {
       const { prisma } = fakeFleet({ bots });
+      const update = vi
+        .fn()
+        .mockResolvedValueOnce({ id: "bot-child", name: "Child", description: "Original" })
+        .mockRejectedValueOnce(new Error("write reached"));
       const tx = {
         $queryRaw: lockRows(),
         bot: {
-          update: vi.fn().mockResolvedValue({
+          findUniqueOrThrow: vi.fn(async () => ({
             id: "bot-child",
             name: "Child",
             description: "Original",
-          }),
+            notifyOnFinish: true,
+            autoSpeak: false,
+          })),
+          update,
         },
       };
       prisma.$transaction.mockImplementation(async (write) => write(tx));
-      // Stop after the write to inspect the normalized patch without needing the event fixture.
-      tx.bot.update.mockRejectedValueOnce(new Error("write reached"));
+      // Let the config version land, then stop at the profile write to inspect the normalized
+      // patch without needing the event fixture.
       await expect(
         updateChild(writeDeps(prisma), run, {
           bot_id: "bot-child",
@@ -2242,7 +2249,10 @@ describe("a private bot's instructions and model", () => {
 
   it("lets a Space owner past the check to the write", async () => {
     const { prisma } = privateFleet("owner");
-    const update = vi.fn().mockRejectedValue(new Error("write reached"));
+    const update = vi
+      .fn()
+      .mockResolvedValueOnce({ id: "bot-private", name: "Private", description: "" })
+      .mockRejectedValueOnce(new Error("write reached"));
     prisma.$transaction.mockImplementation(async (write) =>
       write({
         $queryRaw: vi.fn(async (sql: TemplateStringsArray) =>
@@ -2251,7 +2261,16 @@ describe("a private bot's instructions and model", () => {
             : [],
         ),
         spaceMember: { findUnique: vi.fn(async () => ({ role: "owner" })) },
-        bot: { update },
+        bot: {
+          findUniqueOrThrow: vi.fn(async () => ({
+            id: "bot-private",
+            name: "Private",
+            description: "",
+            notifyOnFinish: true,
+            autoSpeak: false,
+          })),
+          update,
+        },
       }),
     );
     await expect(

@@ -260,6 +260,7 @@ function MemoryDocumentList({
     } else {
       setConflicted(true);
     }
+  }
 
   function openDoc(doc: MemoryDocument) {
     setLoaded(doc);

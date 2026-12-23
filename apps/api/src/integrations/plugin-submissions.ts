@@ -76,20 +76,16 @@ const CLAIM_LINK_MS = 24 * HOUR_MS;
 // Previews spend the server's anonymous GitHub quota (60 calls an hour, a few per preview), so
 // they share a cap that leaves room for installs on deployments without a GitHub token.
 const PREVIEWS_PER_HOUR = 15;
-
 /** These endpoints accept public requests and read no cookies. */
 export function isPublicPluginSubmissionPath(path: string): boolean {
   return path === PLUGIN_SUBMISSIONS_PATH || path === PLUGIN_SUBMISSION_PREVIEW_PATH;
 }
-
 type EmailDeps = Pick<RouterDeps, "email" | "onEmailError">;
 type SourceRef = ReturnType<typeof parsePluginSource>;
-
 // The provider tracks the send, so shutdown drains it; requests do not wait on delivery.
 function sendLater({ email, onEmailError }: EmailDeps, message: Promise<TransactionalEmail>) {
   if (email) void message.then((built) => email.send(built)).catch((e) => onEmailError?.(e));
 }
-
 function sourceString(ref: SourceRef, pin: string | undefined): string {
   return ref.gitUrl + (pin ? `@${pin}` : "") + (ref.subdir ? `#${ref.subdir}` : "");
 }

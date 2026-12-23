@@ -201,7 +201,6 @@ function MemoryNoteEditor(params: NoteParams) {
   });
 
   return (
-D
     <>
       <SettingsScreen contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         {state === "loading" ? <LoadingIndicator accessibilityLabel={t`Loading…`} /> : null}

@@ -94,7 +94,7 @@ import { pagesRoutes } from "./routes/pages.js";
 import { paymentWalletRoutes } from "./routes/payment-wallet.js";
 import { pinsRoutes } from "./routes/pins.js";
 import { routinesRoutes } from "./routes/routines.js";
-import { sourceUpdatesRoutes } from "./routes/source-updates.js";
+import { sourceUpdatesRoutes } from "./source-updates/source-updates-routes.js";
 import { spacesRoutes } from "./routes/spaces.js";
 import { spendingLimitRoutes } from "./routes/spending-limit.js";
 import { threadsRoutes } from "./routes/threads.js";

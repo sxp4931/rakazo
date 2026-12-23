@@ -1,7 +1,7 @@
 import type { Actor } from "@rakazo/contracts";
 import { describe, expect, it, vi } from "vitest";
 import type { RouterContext } from "./context.js";
-import { requireSourceUpdateOwner } from "./source-updates.js";
+import { requireSourceUpdateOwner } from "../source-updates/source-updates-routes.js";
 
 const actor: Actor = {
   userId: "member-1",

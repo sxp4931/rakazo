@@ -516,7 +516,6 @@ async function* spaceRecords(
       timezone: routine.timezone,
       active: routine.active,
       notify: routine.notify,
-D
       delayAlertsEnabled: routine.delayAlertsEnabled,
       sendToMessagingApp: routine.sendToMessagingApp,
       inChat: routine.inChat,

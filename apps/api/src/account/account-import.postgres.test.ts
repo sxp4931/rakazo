@@ -257,7 +257,6 @@ function sourceRecords(): AccountExportRecord[] {
       timezone: "UTC",
       active: true,
       notify: true,
-D
       delayAlertsEnabled: true,
       sendToMessagingApp: true,
       inChat: false,

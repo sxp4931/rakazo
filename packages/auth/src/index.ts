@@ -121,7 +121,6 @@ export { referralEmail } from "./referral-email.js";
 export type { SocialAuthConfig } from "./social.js";
 export { publicSignInProviders, socialAuthFromFields } from "./social.js";
 export { welcomeEmail } from "./welcome-email.js";
-
 export interface AuthEnv {
   mcpOAuthPlugins?: ReturnType<typeof mcpOAuthPlugins>;
   analytics?: ProductAnalytics;
@@ -163,12 +162,9 @@ export interface AuthEnv {
   /** Requests one API key may make per minute; defaults to `API_KEY_RATE_LIMIT.maxRequests`. */
   apiKeyRequestsPerMinute?: number;
 }
-
 type AuthSession = { id: string; userId: string };
-
 const SEND_SIGN_IN_CODE_PATH = "/email-otp/send-verification-otp";
 const CODE_SIGN_IN_PATH = "/sign-in/email-otp";
-
 const CREDENTIAL_PATHS = [
   "/sign-in/email",
   "/sign-up/email",

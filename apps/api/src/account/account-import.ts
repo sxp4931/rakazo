@@ -644,7 +644,6 @@ class AccountImporter implements ArchiveSink {
             // Nothing fires on the new install until its owner turns the routine on.
             active: false,
             notify: record.notify,
-D
             delayAlertsEnabled: record.delayAlertsEnabled ?? false,
             sendToMessagingApp: record.sendToMessagingApp,
             // What a watch read is not the owner's words, so it never runs as a turn in the chat.

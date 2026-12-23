@@ -47,7 +47,7 @@ export async function hasAvailableAdmin(deps: AdminDeps): Promise<boolean> {
   return hasServerAdmin(deps.prisma, deps.env.adminEmails ?? []);
 }
 
-export async function adminRecipients(prisma: PrismaClient, emails: readonly string[]) {
+async function adminRecipients(prisma: PrismaClient, emails: readonly string[]) {
   const granted = await bestEffort(
     "find plugin reviewers",
     runAsSystem("find server admins for plugin review", () =>

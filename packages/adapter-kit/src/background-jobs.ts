@@ -7,7 +7,6 @@ import type { TransactionalEmail } from "./notifications.js";
 export const SEAT_SYNC_TASK = "billing.sync-seats" as const;
 export const SEAT_JOB_PREFIX = `${SEAT_SYNC_TASK}:`;
 export const SEAT_LEASE_PREFIX = "billing-seats:";
-
 export interface BackgroundJobPayloads {
   [SEAT_SYNC_TASK]: { organizationId: string };
   "run.continue": { runId: string };
@@ -202,7 +201,6 @@ export interface BackgroundJobPayloads {
     message: Pick<TransactionalEmail, "subject" | "text" | "html" | "headers">;
   };
 }
-
 /**
  * What held a secret-store reference before it was replaced or dropped. `store_write` is an entry
  * written before any record held it, which every record that can hold a reference may claim.
@@ -218,9 +216,7 @@ export type SecretCleanupKind =
   | "purchase_token"
   | "payment_wallet"
   | "store_write";
-
 export type BackgroundJobName = keyof BackgroundJobPayloads;
-
 export type BackgroundJob = {
   [Name in BackgroundJobName]: {
     name: Name;
@@ -244,7 +240,6 @@ export type BackgroundJob = {
     queueName?: string;
   };
 }[BackgroundJobName];
-
 export interface BackgroundJobExecution {
   /** Release the dispatch slot only after durable run ownership and heartbeat setup. */
   onRunStarted(): void;

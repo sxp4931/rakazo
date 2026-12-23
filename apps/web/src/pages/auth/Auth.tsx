@@ -40,7 +40,6 @@ import { PasswordResetUnavailable } from "./PasswordResetUnavailable";
 
 const fieldClass = "mt-2";
 export const submitClass = "mt-3 w-full";
-
 export function AuthPage({
   mode,
   at,
@@ -156,7 +155,6 @@ export function AuthPage({
     ) : (
       <Trans>Reset your password</Trans>
     );
-
   useEffect(() => {
     dispatch({ type: "load" });
     let active = true;
@@ -175,7 +173,6 @@ export function AuthPage({
       active = false;
     };
   }, [mode, flow.attempt]);
-
   // A server whose only way in is one provider starts it at once, on sign-up too since a first
   // visit lands there, but never after the provider sent back an error. Desktop keeps the click,
   // as its sign-in opens a window.
@@ -195,17 +192,14 @@ export function AuthPage({
       void signInWithProvider(onlyProvider);
     }
   }, [onlyProvider]);
-
   function updateEmail(value: string) {
     setEmail(value);
     setEmailBlurred(false);
   }
-
   function clearSetupToken() {
     storeFirstAccountSetupToken(null);
     setCapturedSetupToken(null);
   }
-
   function goToSetupSignIn(accountCreated: boolean) {
     setPassword("");
     navigate(`/sign-in${nextQuery}`, {

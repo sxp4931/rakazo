@@ -254,7 +254,6 @@ it("shows the bot's description and each skill's description among what a templa
   expect(container.textContent).toContain("Skill steps.");
 });
 
-D
 it("keeps built-ins and finds a shared template by what its instructions say", async () => {
   const community: BotTemplateListing = {
     ...template,

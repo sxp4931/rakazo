@@ -210,7 +210,6 @@ export function BotTemplatesDialog({
     const shared = hits.filter((hit) => hit.template.community);
     const grid = (list: BotTemplateSearchHit[], group: string) => (
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-D
         {list.map((hit, index) => {
           const { template } = hit;
           const { name, summary, sample } = template;

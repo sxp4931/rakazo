@@ -99,7 +99,6 @@ import { botDetailsRoutes } from "./bot-details.js";
 import { botTemplateRoutes } from "./bot-templates.js";
 import type { RouterContext } from "./context.js";
 import { computerContext, THREAD_MESSAGE_PAGE_SIZE } from "./shared.js";
-
 function vaultScope(actor: Actor, vault?: SettingsScope, everySpace?: boolean) {
   return {
     userId: actor.userId,
@@ -108,7 +107,6 @@ function vaultScope(actor: Actor, vault?: SettingsScope, everySpace?: boolean) {
     ...(everySpace ? { everySpace } : {}),
   };
 }
-
 /**
  * Save a vault item. One without a name is new and gets a free name from its title. One already
  * saved under the name keeps its value when none is given, so its title or note can change alone.
@@ -165,7 +163,6 @@ async function saveVaultCredential(
   );
   return vaultItemDto(deps, scope, fresh);
 }
-
 /**
  * A new item is named from its title. It is only ever created, so another save that took the
  * same name a moment earlier is never replaced; this one takes the next free name.
@@ -187,7 +184,6 @@ async function createVaultItem(
     }
   }
 }
-
 /** Save each login read from an export as a new item, one at a time under the vault lock. */
 async function importVaultLogins(
   deps: RouterDeps,
@@ -255,7 +251,6 @@ async function importVaultLogins(
   }
   return { added, skipped, notSaved };
 }
-
 async function vaultItemDto(
   deps: RouterDeps,
   scope: ReturnType<typeof vaultScope>,
@@ -265,7 +260,6 @@ async function vaultItemDto(
   if (!row) throw new ORPCError("CONFLICT", { message: "Credential was not saved" });
   return botSecretMetadataDto(row);
 }
-
 function botSecretMetadataDto(
   row: Awaited<ReturnType<typeof listVaultItems>>[number],
 ): BotSecretMetadata {
@@ -296,9 +290,7 @@ function botSecretMetadataDto(
     updatedAt: row.updatedAt.toISOString(),
   };
 }
-
 export { enqueueBotIntroRun } from "../bots/bot-intro.js";
-
 export function botsRoutes(ctx: RouterContext) {
   const { deps, repos, botModelValidation, removeBot, agentImportServices, groupRepos, authed } =
     ctx;
@@ -594,22 +586,12 @@ export function botsRoutes(ctx: RouterContext) {
       }),
       restoreConfig: authed.bots.restoreConfig.handler(async ({ context, input }) => {
         const bot = await repos.getBot(context.actor, input.botId);
-        await assertCanChangeBot(deps.prisma, context.actor, bot);
-        if (!bot.thread) throw new IsolationError();
+        await assertCanChangeBot(deps.prisma, context.actor, bot); if (!bot.thread) throw new IsolationError();
         await commitBotUpdate({
-          actor: context.actor,
-          prisma: deps.prisma,
-          notify: (threadId, seq) => deps.events.notify(threadId, seq),
-          spaceId: context.actor.spaceId,
-          threadId: bot.thread.id,
-          botId: bot.id,
-          data: {},
-          emitBotUpdated: true,
-          configRestore: {
-            versionId: input.versionId,
-            expectedConfigRevision: input.expectedConfigRevision,
-          },
-          configReason: "Restore",
+          actor: context.actor, prisma: deps.prisma, notify: (id, seq) => deps.events.notify(id, seq),
+          spaceId: context.actor.spaceId, threadId: bot.thread.id, botId: bot.id, data: {},
+          emitBotUpdated: true, configReason: "Restore",
+          configRestore: { versionId: input.versionId, expectedConfigRevision: input.expectedConfigRevision },
         });
         return repos.getBotView(context.actor, input.botId);
       }),
@@ -1012,7 +994,6 @@ export function botsRoutes(ctx: RouterContext) {
     },
   };
 }
-
 function duplicateBotName(name: string) {
   const label = displayName(name, "");
   return label ? `${label.slice(0, 75)} copy` : "";

@@ -1,7 +1,7 @@
 import { ORPCError } from "@orpc/server";
 import type { Actor } from "@rakazo/contracts";
 import { runAsSystem } from "@rakazo/db";
-import type { RouterContext } from "./context.js";
+import type { RouterContext } from "../routes/context.js";
 
 export function sourceUpdatesRoutes(ctx: RouterContext) {
   const { deps, authed } = ctx;

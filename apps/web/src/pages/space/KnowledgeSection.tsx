@@ -145,7 +145,6 @@ function MemoryDocumentList({
   const [draft, setDraft] = useState("");
   const [conflicted, setConflicted] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
-D
   const [selection, setSelection] = useState<MemorySelection | null>(null);
   const [replacement, setReplacement] = useState<string | null>(null);
   const [undo, setUndo] = useState<{ documentId: string; revision: number } | null>(null);

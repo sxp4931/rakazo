@@ -1,5 +1,6 @@
 import { useLingui } from "@lingui/react/macro";
 import { searchBotTemplates } from "@rakazo/core";
+import { botTemplateCopy } from "@rakazo/i18n/bot-template-copy";
 import { useQuery } from "@tanstack/react-query";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useDeferredValue, useState } from "react";
@@ -11,7 +12,6 @@ import { LoadFailure } from "../../components/ui/load-failure";
 import { LoadingIndicator } from "../../components/ui/loading-indicator";
 import { useSpaceChanges } from "../../lib/api/roster-signals";
 import { errorText } from "../../lib/api/user-error";
-import { botTemplateCopy } from "../../lib/bots/bot-template-copy";
 import { native, useMobileTokens, useThemedStyles } from "../../lib/native/native";
 import { queryClient, rpcQuery } from "../../lib/query/query";
 

@@ -1,6 +1,8 @@
 import { Trans, useLingui } from "@lingui/react/macro";
 import type { UsageBreakdownBot, UsageDateRange } from "@rakazo/contracts";
+import { OPENAI_COMPATIBLE_PROVIDER_ID } from "@rakazo/contracts";
 import {
+  customUsageNames,
   usageBotLabel,
   usageFormatters,
   usageHistoryBars,
@@ -8,6 +10,7 @@ import {
   usageModelKey,
   usageModelLabels,
 } from "@rakazo/core/usage-model-labels";
+import { customUsageNote } from "@rakazo/i18n/billing";
 import {
   Field,
   FieldLabel,
@@ -66,6 +69,12 @@ export function UsageSettingsPanel({ panelRef }: { panelRef?: RefObject<HTMLDivE
     staleTime: 30_000,
   });
 
+  const { data: credentials } = useQuery({
+    ...queries.models.credentials.queryOptions(),
+    enabled:
+      data?.modelOptions.some((row) => row.provider === OPENAI_COMPATIBLE_PROVIDER_ID) ?? false,
+  });
+  const customNames = useMemo(() => customUsageNames(credentials), [credentials]);
   const catalogQuery = useQuery(queries.models.list.queryOptions());
   const { data: media } = useQuery(queries.models.media.queryOptions({ input: {} }));
   const catalog = useMemo(
@@ -79,8 +88,11 @@ export function UsageSettingsPanel({ panelRef }: { panelRef?: RefObject<HTMLDivE
         ? t`Model name unavailable`
         : t`Loading model name…`;
 
-  const { count, cost, date: dayLabel } = usageFormatters(i18n.locale, data?.overTimeUnit ?? "day");
-  const number = count;
+  const {
+    count: number,
+    figure,
+    date: dayLabel,
+  } = usageFormatters(i18n.locale, data?.overTimeUnit ?? "day");
   const allowanceUsd = new Intl.NumberFormat(i18n.locale, {
     style: "currency",
     currency: "USD",
@@ -104,22 +116,27 @@ export function UsageSettingsPanel({ panelRef }: { panelRef?: RefObject<HTMLDivE
   const totals = fresh?.totals;
   const stats: { label: string; value: string; note?: string }[] = [
     { label: t`Runs`, value: number(totals?.runs) },
-    {
-      label: t`Tokens`,
-      value: `${number(totals?.totalTokens)}${totals?.tokensPartial ? "+" : ""}`,
-    },
-    { label: t`Cost`, value: cost(totals?.costUsd) },
+    { label: t`Tokens`, value: figure(totals, "totalTokens") },
+    { label: t`Cost`, value: figure(totals, "costUsd") },
   ];
   const hasAllowance = (totals?.allowanceCalls ?? 0) > 0 && totals?.allowanceUsd != null;
   if (hasAllowance) {
     stats.push({
       label: t`Allowance used`,
       value: allowanceUsd.format(totals?.allowanceUsd ?? 0),
-      note: t`Measured calls: ${count(totals?.allowanceCalls ?? 0)}`,
+      note: t`Measured calls: ${number(totals?.allowanceCalls ?? 0)}`,
     });
   }
   const hasModelAllowance = models.some((row) => (row.allowanceCalls ?? 0) > 0);
-  const modelLabels = usageModelLabels(data?.modelOptions ?? [], catalog, fallbackLabel);
+  const usageNote = customUsageNote(models, customNames);
+  const allModelsLabel = t`All models`;
+  const modelLabels = usageModelLabels(
+    data?.modelOptions ?? [],
+    catalog,
+    fallbackLabel,
+    customNames,
+    allModelsLabel,
+  );
   const modelOptions = data ? modelLabels.options : selectedModel ? [selectedModel] : [];
 
   // A new date range can drop the selected bot or model from the lists: go back to all.
@@ -190,7 +207,7 @@ export function UsageSettingsPanel({ panelRef }: { panelRef?: RefObject<HTMLDivE
             aria-label={t`Model`}
             className="w-fit"
             options={[
-              { value: "all", label: t`All models` },
+              { value: "all", label: allModelsLabel },
               ...modelOptions.map((m) => ({ value: m.key, label: m.label })),
             ]}
           />
@@ -236,6 +253,12 @@ export function UsageSettingsPanel({ panelRef }: { panelRef?: RefObject<HTMLDivE
         ))}
       </dl>
 
+      {[totals, ...models].some((row) => row?.partial?.length) ? (
+        <p className="text-caption text-muted-foreground">
+          <Trans>+ means some calls did not report this figure.</Trans>
+        </p>
+      ) : null}
+
       {overTime.length > 0 ? (
         <SettingsCard className="py-3">
           <SectionHeading variant="label" className="mb-3">
@@ -243,7 +266,7 @@ export function UsageSettingsPanel({ panelRef }: { panelRef?: RefObject<HTMLDivE
           </SectionHeading>
           <div data-testid="usage-bars" className="flex h-24 items-end gap-1">
             {usageHistoryBars(overTime).map((point) => {
-              const label = t`${dayLabel(point.date)}: ${number(point.totalTokens)} tokens, ${cost(point.costUsd)}`;
+              const label = t`${dayLabel(point.date)}: ${figure(point, "totalTokens")} tokens, ${figure(point, "costUsd")}`;
               return (
                 <Tooltip key={point.date}>
                   <TooltipTrigger
@@ -283,6 +306,9 @@ export function UsageSettingsPanel({ panelRef }: { panelRef?: RefObject<HTMLDivE
 
       {models.length > 0 ? (
         <SettingsCard className="px-2 py-0">
+          {usageNote ? (
+            <p className="px-2 pt-3 text-body-sm text-muted-foreground">{usageNote}</p>
+          ) : null}
           <Table className="text-body">
             <TableHeader>
               <TableRow className="hover:bg-transparent">
@@ -329,22 +355,24 @@ export function UsageSettingsPanel({ panelRef }: { panelRef?: RefObject<HTMLDivE
                       {number(row.modelCalls)}
                     </TableCell>
                     <TableCell className="text-right tabular-nums">
-                      {number(row.inputTokens)}
+                      {figure(row, "inputTokens")}
                     </TableCell>
                     <TableCell className="text-right tabular-nums">
-                      {number(row.cachedTokens)}
+                      {figure(row, "cachedTokens")}
                     </TableCell>
                     <TableCell className="text-right tabular-nums">
-                      {number(row.outputTokens)}
+                      {figure(row, "outputTokens")}
                     </TableCell>
-                    <TableCell className="text-right tabular-nums">{cost(row.costUsd)}</TableCell>
+                    <TableCell className="text-right tabular-nums">
+                      {figure(row, "costUsd")}
+                    </TableCell>
                     {hasModelAllowance ? (
                       <TableCell className="text-right tabular-nums">
                         {(row.allowanceCalls ?? 0) > 0 && row.allowanceUsd != null ? (
                           <>
                             <div>{allowanceUsd.format(row.allowanceUsd)}</div>
                             <div className="text-caption text-muted-foreground">
-                              <Trans>Measured calls: {count(row.allowanceCalls ?? 0)}</Trans>
+                              <Trans>Measured calls: {number(row.allowanceCalls ?? 0)}</Trans>
                             </div>
                           </>
                         ) : (
@@ -402,9 +430,11 @@ export function UsageSettingsPanel({ panelRef }: { panelRef?: RefObject<HTMLDivE
                   </TableCell>
                   <TableCell className="text-right tabular-nums">{number(row.runs)}</TableCell>
                   <TableCell className="text-right tabular-nums">
-                    {number(row.totalTokens)}
+                    {figure(row, "totalTokens")}
                   </TableCell>
-                  <TableCell className="text-right tabular-nums">{cost(row.costUsd)}</TableCell>
+                  <TableCell className="text-right tabular-nums">
+                    {figure(row, "costUsd")}
+                  </TableCell>
                 </TableRow>
               ))}
             </TableBody>

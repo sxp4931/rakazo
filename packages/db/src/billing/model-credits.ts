@@ -6,6 +6,7 @@ import type { PrismaClient } from "../database/client.js";
 import { isUniqueViolation } from "../database/prisma-errors.js";
 import type { Prisma } from "../generated/prisma/client.js";
 import { FREE_BYOK_ACCOUNT_SELECT } from "./billing.js";
+import { enforceMemberBudget } from "./member-budget.js";
 import { enforceModelCreditCap } from "./model-credit-cap.js";
 import {
   allocateCreditLots,
@@ -153,8 +154,15 @@ export async function reconcileCreditPurchase(
       existing.disputedMicros === disputedMicros &&
       previousLot &&
       (!expiresAt || previousLot.expiresAt?.getTime() === expiresAt.getTime())
-    )
+    ) {
+      // Fence older reads even before this sync finishes the rest of its purchases.
+      if (read !== undefined && read > existing.purchaseRead)
+        await tx.modelCreditEntry.update({
+          where: { id: existing.id },
+          data: { purchaseRead: read },
+        });
       return 0;
+    }
     const entry = await tx.modelCreditEntry.upsert({
       where: { source },
       create: { source, organizationId, amountMicros, disputedMicros, purchaseRead: read },
@@ -263,6 +271,8 @@ export async function reserveModelCredits(
         throw new Error("Model call funding snapshot changed");
       return existing.id;
     }
+    if (attribution?.userId)
+      await enforceMemberBudget(tx, organizationId, attribution.userId, amountMicros, now);
     if (attribution?.userId && modelCreditCapMicros != null)
       await enforceModelCreditCap(tx, attribution.userId, amountMicros);
     const withheldMicros = await prepareCreditLots(tx, organizationId, now);
@@ -278,6 +288,7 @@ export async function reserveModelCredits(
         data: {
           ...attribution,
           ...(attribution?.usage ? { usage: JSON.parse(JSON.stringify(attribution.usage)) } : {}),
+          createdAt: now,
           id: callId,
           callId,
           source,

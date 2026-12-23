@@ -3,10 +3,13 @@ import { ATTACHMENT_MAX_COUNT } from "@rakazo/contracts";
 import {
   BOT_MESSAGE_MAX_LENGTH,
   BOT_MESSAGE_TOO_LONG,
+  displayName,
+  isQuietPeerUpdate,
   redactSecrets,
   resolveBotAddress,
 } from "@rakazo/core";
 import { isPrivateBot } from "@rakazo/db";
+import { bestEffort } from "@rakazo/logging";
 import {
   connectAgent,
   messageConnectedAgent,
@@ -21,7 +24,9 @@ import {
 } from "../../computers/screens/computer-support.js";
 import { messageBot, unresolvedBotError } from "../../messaging/bot-messages.js";
 import { startBackgroundHelper } from "../../tasks/background-helpers.js";
+import { stopBackgroundHelper } from "../../tasks/running-helpers.js";
 import type { RunContext } from "../assembly/run-context.js";
+import { completionNotificationPreview, notifyRun } from "../lifecycle/run-notifications.js";
 import {
   canPostLongTaskHeadsUp,
   canPostUnwatchedUpdate,
@@ -45,6 +50,34 @@ import {
   readWorkspaceFile,
   saveWorkspaceFile,
 } from "./run-tools-files.js";
+
+/**
+ * A teammate's update ends without a completion notification, so the run's first message to the
+ * user sends it.
+ */
+async function postUserMessage(ctx: RunContext, text: string) {
+  const { deps, run, bot } = ctx;
+  const peer = ctx.source.peerMessage;
+  const notifies =
+    run.trigger === "bot_message" &&
+    isQuietPeerUpdate(peer?.intent, peer?.repliesToRequest === true) &&
+    ctx.state.reply.midTurnProgressCount === 0;
+  const message = await publishInterimMessage(ctx, text, true);
+  if (!notifies || !message) return;
+  // Not awaited: a phone push first waits to see whether the user reads the message in the app.
+  void bestEffort(
+    "message_user notification",
+    notifyRun(deps, run, {
+      kind: "completion",
+      title: displayName(bot.name, "Bot"),
+      body: completionNotificationPreview(text),
+      messageId: message.id,
+      botId: bot.id,
+      threadId: message.threadId,
+      runId: run.id,
+    }),
+  );
+}
 
 const ZIP_HELPS = new Set([FILE_NOT_READABLE, FILE_TOO_LARGE, "unsupported attachment type"]);
 
@@ -307,11 +340,16 @@ export const messagingTools: ToolHandlers = {
       }),
     );
   },
+  async stop_subagent(ctx, call) {
+    return call.finish(await stopBackgroundHelper(ctx, String(call.args.id ?? "").trim()));
+  },
   async message_user(ctx, call) {
     const { args } = call;
     const { reply } = ctx.state;
     const rawMessage = redactSecrets(String(args.message ?? ""), ctx.secrets);
-    const maxLength = messageUserMaxLength();
+    // A teammate gets this turn's reply, so a message is the only way to give the user a full answer.
+    const maxLength =
+      ctx.run.trigger === "bot_message" ? BOT_MESSAGE_MAX_LENGTH : messageUserMaxLength();
     const text = clampUserProgressMessage(rawMessage, maxLength);
     if (!text) return call.finish({ error: "message is required" });
     const truncated = isProgressMessageTruncated(rawMessage, maxLength);
@@ -344,15 +382,17 @@ export const messagingTools: ToolHandlers = {
       reply.workingNotes.length = 0;
       reply.lastDiscardedMidTurnNarration = text;
       await showNarrationStatus(ctx, text);
-      return call.finish(result);
+      return call.finish({ ...result, posted: false, reason: "working_status_only" });
     }
-    if (!repeat) await publishInterimMessage(ctx, text, true);
+    if (!repeat) await postUserMessage(ctx, text);
     // The person already has this message; notes written before it are no longer a missing answer.
     if (ctx.replyMode === "messages") {
       reply.workingNotes.length = 0;
       reply.lastDiscardedMidTurnNarration = "";
     }
-    return call.finish(result);
+    return call.finish(
+      repeat ? { ...result, posted: false, reason: "already_posted" } : { ...result, posted: true },
+    );
   },
   async message_bot(ctx, call) {
     const { deps, run, bot } = ctx;

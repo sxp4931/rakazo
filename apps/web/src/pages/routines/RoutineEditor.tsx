@@ -53,6 +53,7 @@ export function RoutineEditor({
   timezone,
   webhook,
   githubPath,
+  messagingApp,
   messageProviders,
   saving,
   running,
@@ -76,6 +77,7 @@ export function RoutineEditor({
   timezone: string;
   webhook: { path: string; secret: string | null; configured: boolean };
   githubPath: string;
+  messagingApp?: string;
   messageProviders: string[];
   saving: boolean;
   running: boolean;
@@ -269,6 +271,7 @@ export function RoutineEditor({
             <Trans>When to run</Trans>
             <span className="text-label text-muted-foreground/70">{timezone}</span>
             <RoutineModelSettings
+              messagingApp={messagingApp}
               draft={draft}
               onChange={onChange}
               fieldId={fieldId}

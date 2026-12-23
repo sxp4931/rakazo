@@ -2,14 +2,14 @@ import { humanizeToolName, isBackgroundRunTrigger } from "@rakazo/core";
 import { getLogger } from "@rakazo/logging";
 import { isToolPauseResult } from "../../approvals/approval-effect.js";
 import { returnBotMessageOutcome } from "../../messaging/bot-messages.js";
-import { clearRoutineBackoff } from "../../routines/routine-backoff.js";
-import { connectorStepNames } from "../../runtime/pi/tools/pi-runtime-tools.js";
+import { connectorStepNames } from "../../runtime/pi/tools/tool-activity.js";
 import type { RunContext } from "../assembly/run-context.js";
 import { publishMessage, redactBlocks } from "../assembly/run-messages.js";
 import {
   conversationRetentionMessages,
   enqueueConversationRetention,
 } from "../lifecycle/run-complete.js";
+import { finishFailedRun } from "../lifecycle/run-fail.js";
 import { enqueueSteeringContinuation, renewRunLease } from "../lifecycle/run-lifecycle.js";
 import {
   flushPendingTools,
@@ -55,15 +55,19 @@ function showToolStep(ctx: RunContext, event: RuntimeEvent<"tool">) {
   const early = reply.earlyCompletions?.get(event.executionId);
   reply.earlyCompletions?.delete(event.executionId);
   if (ownStep) {
-    reply.toolStepCalls.set(event.executionId, {
-      arguments: keptToolArguments(event.args, ctx.secrets),
-    });
+    reply.toolStepCalls.set(
+      event.executionId,
+      event.viaCodeMode
+        ? { viaCodeMode: true }
+        : { arguments: keptToolArguments(event.args, ctx.secrets) },
+    );
     if (early) keepToolStepResult(reply, early, ctx.secrets);
   }
   reply.toolCalls.push(
     ...callSteps.map((name) => ({
       label: humanizeToolName(name),
       executionId: event.executionId,
+      ...(event.viaCodeMode ? { viaCodeMode: true as const } : {}),
       ...(ownStep ? { tool: event.name } : {}),
     })),
   );
@@ -89,7 +93,7 @@ export async function onToolCalled(ctx: RunContext, event: RuntimeEvent<"tool">)
       : await publishMidTurnNarration(ctx);
   // A step without a note of its own replaces the earlier one in the live view, so its status
   // lines show again.
-  if (!heldNote) reply.narrationStatusShowing = false;
+  if (!heldNote) reply.narrationStatus = undefined;
   reply.assistantTurnText = "";
   reply.textSinceLastStep = "";
   reply.assistantTurnBreakPending = true;
@@ -207,8 +211,14 @@ async function stopStuckToolLoop(ctx: RunContext, toolName: string, refusal?: To
     attemptId: ctx.attempt.id,
     leaseOwner: workerId,
     leaseFence: fence,
-    outcome: "completed",
-    blocks: isBackgroundRunTrigger(run.trigger) ? [] : [{ kind: "text", text: stuckText }],
+    ...(run.trigger === "routine"
+      ? { outcome: "failed" as const, error: stuckText }
+      : {
+          outcome: "completed" as const,
+          blocks: isBackgroundRunTrigger(run.trigger)
+            ? []
+            : [{ kind: "text" as const, text: stuckText }],
+        }),
   });
   if (!stopped) return;
   await enqueueConversationRetention(ctx, answeredMessageIds);
@@ -236,8 +246,8 @@ async function stopStuckToolLoop(ctx: RunContext, toolName: string, refusal?: To
     ctx.secrets,
   );
   ctx.stopHeartbeatAfterCompletion();
-  if (run.trigger === "routine" && run.routineId) {
-    await clearRoutineBackoff(deps, { routineId: run.routineId, userId: run.userId });
+  if (run.trigger === "routine" && !stopped.continuationRunId) {
+    await finishFailedRun(ctx, stuckText);
   }
   await enqueueSteeringContinuation(deps, stopped.continuationRunId);
   if (run.trigger === "bot_message") {

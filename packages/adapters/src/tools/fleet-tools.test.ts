@@ -1537,6 +1537,7 @@ describe("updateChildBot", () => {
       prisma.$transaction.mockImplementation(async (write) => write(tx));
       // Let the config version land, then stop at the profile write to inspect the normalized
       // patch without needing the event fixture.
+      const real = field === "description" ? { name: "Helper" } : { description: "Helps." };
       await expect(
         updateChild(writeDeps(prisma), run, {
           bot_id: "bot-child",

@@ -162,10 +162,10 @@ export function BotTemplatesDialog({
   const localized = useMemo(
     () =>
       (templates.data ?? []).map((template) => {
-        const text = copy(template);
+        const text = botTemplateCopy(template, i18n);
         return { ...template, name: text.name, summary: text.summary, sample: text.sample };
       }),
-    [templates.data, copy],
+    [templates.data, i18n],
   );
   const hits = searchBotTemplates(localized, deferredQuery);
   const catalog = useQuery({

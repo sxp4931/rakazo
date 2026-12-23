@@ -524,7 +524,6 @@ const ComposerBody = memo(function Composer({
       settleComposerDraftSubmission(draftKey, submission, accepted);
       if (accepted) {
         citations.accepted();
-        recordMessageSent();
         return;
       }
     } catch {

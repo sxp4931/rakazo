@@ -211,12 +211,14 @@ async function renderSettings(onSave: (patch: SavePatch) => Promise<void>, curre
 
 it("changes meeting speech independently without overwriting the other audience", async () => {
   const { rpc } = await import("../../../lib/query/rpc");
-  vi.mocked(rpc.bots.get).mockResolvedValueOnce({
+  const details = {
     ...bot,
     meetingVoiceAvailable: true,
     speakInInternalMeetings: true,
     speakInExternalMeetings: false,
-  });
+  };
+  // Bot detail readers (instructions, profile history, meeting speech) share this query.
+  vi.mocked(rpc.bots.get).mockResolvedValueOnce(details).mockResolvedValueOnce(details);
   await renderSettings(async () => undefined);
   const external = container.querySelector<HTMLButtonElement>('[id$="-external-speech"]');
   expect(container.querySelector('[id$="-internal-speech"]')?.getAttribute("aria-checked")).toBe(
@@ -236,6 +238,7 @@ it("keeps a saved speech choice when the refresh fails so it can be reversed", a
     speakInExternalMeetings: false,
   };
   vi.mocked(rpc.bots.get)
+    .mockResolvedValueOnce(details)
     .mockResolvedValueOnce(details)
     .mockRejectedValueOnce(new Error("Read failed"))
     .mockResolvedValueOnce(details);

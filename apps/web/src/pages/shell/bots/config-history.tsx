@@ -24,7 +24,7 @@ export function ConfigHistory({ bot }: { bot: ListedBot }) {
   const queries = useSpaceQueries();
   const queryClient = useQueryClient();
   const detailOptions = queries.bots.get.queryOptions({ input: { botId: bot.id } });
-  const { data: detail } = useQuery({ ...detailOptions, refetchOnMount: false });
+  const { data: detail } = useQuery(detailOptions);
   const history = detail?.configHistory;
   const revision = detail?.configRevision;
   const [previousBot, setPreviousBot] = useState(bot);

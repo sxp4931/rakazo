@@ -9,7 +9,7 @@ export function MeetingSpeechSettings({ botId, canEdit }: { botId: string; canEd
   const ids = useId();
   const queries = useSpaceQueries();
   const details = queries.bots.get.queryOptions({ input: { botId } });
-  const speech = useQuery({ ...details, refetchOnMount: false }).data;
+  const speech = useQuery(details).data;
   const saveSpeech = useSave({
     save: (patch: { speakInInternalMeetings?: boolean; speakInExternalMeetings?: boolean }, rpc) =>
       rpc.bots.update({ botId, ...patch }),

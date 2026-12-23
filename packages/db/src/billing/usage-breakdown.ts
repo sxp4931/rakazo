@@ -335,6 +335,8 @@ async function breakdown(
         ...measuredFigures(model),
         cachedTokens: { sum: model.cachedTokens, complete: model.cachedComplete },
       }),
+      allowanceUsd: (model.allowanceCalls ?? 0) > 0 ? (model.allowanceUsd ?? 0) : null,
+      allowanceCalls: model.allowanceCalls ?? 0,
     })),
     routines: row.routines.map((routine) => ({
       id: routine.routineId,

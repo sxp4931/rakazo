@@ -192,7 +192,7 @@ describe("commitBotUpdate", () => {
         reason: "Manual edit",
       }),
     ]);
-    expect(tx.$queryRaw).toHaveBeenCalledTimes(2);
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(3);
     expect(String(tx.$queryRaw.mock.calls[0]?.[0])).toContain("pg_advisory_xact_lock");
     expect(tx.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
       botUpdate.mock.invocationCallOrder[0] ?? 0,
@@ -374,6 +374,7 @@ describe("commitBotUpdate", () => {
     const tx = {
       $queryRaw: vi
         .fn()
+        .mockResolvedValueOnce([])
         .mockResolvedValueOnce([{ id: "thread-1" }])
         .mockResolvedValueOnce([{ userId: "bob", conversationMode: "private" }]),
       spaceMember: { findUnique: vi.fn().mockResolvedValue({ role: "member" }) },

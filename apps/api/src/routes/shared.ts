@@ -25,7 +25,7 @@ import {
 import { abortableDelay, HIDDEN_PRODUCT_CHANGELOG_IDS } from "@rakazo/core";
 import type { ThreadEvents } from "@rakazo/db";
 import { chatPreferencesSelect } from "@rakazo/db";
-import { adminSelect, hasAvailableAdmin, isAdmin, serverAdminSetup } from "../auth/admins.js";
+import { adminSelect, hasAvailableAdmin, isVerifiedAdmin, serverAdminSetup } from "../auth/admins.js";
 import { effectiveSandboxProvider } from "../computers/computer-provider-config.js";
 import type { RouterDeps } from "../router.js";
 
@@ -39,7 +39,7 @@ function hostCredentials(active: boolean, provider: string) {
 
 export async function meDto(deps: RouterDeps, actor: Actor): Promise<Me> {
   const admins = deps.env.adminEmails ?? [];
-  const [user, setup, admin, meetingsEnabled, templateSharingEnabled] = await Promise.all([
+  const [user, setup, meetingsEnabled, templateSharingEnabled] = await Promise.all([
     deps.prisma.user.findUniqueOrThrow({
       where: { id: actor.userId },
       select: {
@@ -61,10 +61,12 @@ export async function meDto(deps: RouterDeps, actor: Actor): Promise<Me> {
       },
     }),
     modelSetup(deps, actor),
-    isAdmin(deps, actor.userId),
     deps.meetings?.visible(actor),
     hasAvailableAdmin(deps),
   ]);
+  const admin = deps.env.adminUserId
+    ? user.id === deps.env.adminUserId && user.emailVerified
+    : isVerifiedAdmin(admins, user);
   // Where the deployment runs computers once an admin's choice in Settings applies.
   const sandboxProvider = effectiveSandboxProvider(setup.settings, deps.env.sandboxProvider);
   const deploymentLabs = deps.env.deploymentLabs ?? [];

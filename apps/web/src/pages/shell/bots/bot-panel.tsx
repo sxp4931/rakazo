@@ -915,7 +915,7 @@ export function BotSettings({
               />
             ) : null}
             <InstructionSettings key={bot.id} bot={bot} canEdit={canEdit} />
-            {settingsOpen ? <ConfigHistory key={bot.id} bot={bot} /> : null}
+            <ConfigHistory key={bot.id} bot={bot} />
             <ErrorBoundary fallback={<SectionLoadFailed />}>
               <Suspense fallback={null}>
                 <KnowledgeSection
